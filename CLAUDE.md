@@ -27,7 +27,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 
 ## ハーネス（ガイドとセンサー）
 
-全体像・判断の理由は `docs/harness.md`（v0.9＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効。Q1〜Q3 とも案A）。
+全体像・判断の理由は `docs/harness.md`（v0.10＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート。Q1〜Q3 とも案A）。
 
 | | 計算系（決定的・速い） | 推論系（LLM の判断） |
 |---|---|---|
@@ -38,6 +38,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 - **PR の前は `/pre-pr`**：`./mvnw verify` → `harness-reviewer` → docs の同期
 - **フックを変えたら** `.claude/hooks/tests/` にテストを足す（`python3 -m unittest discover -s .claude/hooks/tests`。CI の `build` でも流れる）
 - **CI**：指摘と結果は毎回アーティファクト `harness-events` に残る（main への push の失敗＝`main-red`）。**記録するのは `build` ジョブだけ**（`slo-rules` は記録しない。2026-10-17 利用者判断）
+- **記録の収集**：週1回 `.github/workflows/harness-collect.yml` が、CI のアーティファクトとマージされた PR の隠しブロックを孤立ブランチ `harness-data` に集め、`reports/YYYY-Www.md` を出す（`docs/harness.md` §8）。**`harness-data` に書くのはこのワークフローだけ**。コードの PR から書かない
 - 規約テストの例外は、その行に `rules:allow <ルールID> <理由>` を書いたときだけ（理由なしは違反）。テストを消す・無効にするで緑にしない
 - 規約を足したら、字面で判定できるものは `AuthRules` へ（**`CanaryRulesTest` に見本も足す**）、判断が要るものは `harness-reviewer` の観点へ
 

@@ -1,0 +1,75 @@
+# Harness collect: once a week, gather the harness events into the orphan branch harness-data and write the weekly report
+# (docs/harness.md §8). Only this workflow writes to harness-data (one writer).
+#  - CI runs: the artifact harness-events (ci.jsonl). Expired artifacts (30 days) still give ci/result from the run itself.
+#  - Merged PRs: the hidden block <!-- harness-events ... --> in the PR description (stop / pre-pr / reviewer), plus pr/merged.
+# PR descriptions are untrusted text: the collector only parses JSON lines and keeps known sources and fields.
+# It never runs on pull_request, so code from a PR never runs with this workflow's write token.
+name: Harness collect
+
+on:
+  schedule:
+    - cron: '23 1 * * 1'   # Monday 01:23 UTC (10:23 JST): the report covers the previous ISO week
+  workflow_dispatch:
+    inputs:
+      week:
+        description: 'ISO week for the report (YYYY-Www). Empty = the previous week'
+        required: false
+        default: ''
+
+permissions:
+  contents: write        # push to harness-data only (this workflow pushes nothing else)
+  actions: read          # list CI runs and download the harness-events artifacts
+  pull-requests: read    # read merged PRs and their descriptions
+
+concurrency:
+  group: harness-collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the collector (main)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out harness-data
+        uses: actions/checkout@v4
+        with:
+          ref: harness-data
+          path: data
+          persist-credentials: false   # the write token is not on disk while untrusted input is processed
+
+      - name: Collect events
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .claude/hooks/harness_collect.py collect --data data --repo "$GITHUB_REPOSITORY"
+
+      - name: Write the weekly report
+        env:
+          WEEK: ${{ inputs.week }}
+        run: |
+          if [ -n "$WEEK" ]; then
+            python3 .claude/hooks/harness_collect.py report --data data --week "$WEEK"
+          else
+            python3 .claude/hooks/harness_collect.py report --data data
+          fi
+
+      - name: Commit and push to harness-data
+        working-directory: data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no change"
+            exit 0
+          fi
+          git commit -q -m "harness: collect and report ($(date -u +%Y-%m-%d))"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin HEAD:harness-data
