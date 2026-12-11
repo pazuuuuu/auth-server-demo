@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * 理由の無い抑止はそれ自体を違反にする＝黙って黙らせる道を作らない。</p>
  *
  * <p>あわせて、違反と抑止を1件1行の JSON で {@code target/harness/events/rules.jsonl} に追記する
- * （docs/harness.md・webmailer のハーネス設計 §10.4 と同じ形）。Stop フックと CI がこれに出どころ・コミットを足して記録へ回す。
+ * （docs/harness.md §2 の「事象の形」）。Stop フックと CI がこれに出どころ・コミットを足して記録へ回す。
  * 書けなくても判定（落とす・通す）は変えない。</p>
  */
 final class Violations {

@@ -14,7 +14,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * カナリア：各ルールに「必ず当たるべき見本」と「当たってはいけない見本」を当てる（webmailer のハーネス設計 §10.7）。
+ * カナリア：各ルールに「必ず当たるべき見本」と「当たってはいけない見本」を当てる。
  * ルールを書き換えて事実上無効にしても、ここが落ちて気づける。名前を *RulesTest にして Stop フックでも流す。
  * 見本の違反は記録しない（{@code new Violations(..., false)}）。
  */
