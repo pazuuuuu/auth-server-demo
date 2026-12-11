@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  *
  * <p>字面で判定する。1ファイル分の行を受け取って {@link Violations} に積むだけにしてあるので、
  * 本物のツリー（{@code AuthRulesTest}）にも、わざと違反させた見本（{@code CanaryRulesTest}）にも同じものを当てられる。
- * ルールを書き換えて事実上無効にしても、カナリアが落ちて気づける（webmailer のハーネス設計 §10.7）。</p>
+ * ルールを書き換えて事実上無効にしても、カナリアが落ちて気づける。</p>
  */
 final class AuthRules {
 
