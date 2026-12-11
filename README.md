@@ -1,7 +1,7 @@
 # harness-data
 
 ハーネス（ガイドとセンサー）の**指摘の記録と週次レポート**だけを置く孤立ブランチ。main と履歴を共有しない。
-設計は main の `docs/harness.md` §8（元は `pazuuuuu/webmailer` のハーネス設計 §10）。
+設計は main の `docs/harness.md` §8。
 
 - `events/YYYY-MM.jsonl` — 1件1行の事象（追記のみ・書き換えない）
 - `reports/YYYY-Www.md` — 週次レポート（機械で出した数字。改善の提案はしない）
