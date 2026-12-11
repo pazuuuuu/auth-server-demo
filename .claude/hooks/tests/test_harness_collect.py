@@ -44,9 +44,12 @@ def jl(*rows):
 
 
 def run(id_, event="pull_request", branch="feat/x", conclusion="success", sha="aaaaaaa000", pr=None,
-        at="2026-12-08T01:00:00Z"):
+        at="2026-12-08T01:00:00Z", build=None, slo="success", repo=REPO, attempt=1):
+    """build：build ジョブの結果（既定は実行全体の結果と同じ）。None を渡すとジョブの一覧を返さない（読めない）。"""
     return {"id": id_, "event": event, "head_branch": branch, "conclusion": conclusion, "head_sha": sha,
-            "pull_requests": [{"number": pr}] if pr else [], "created_at": at, "updated_at": at}
+            "pull_requests": [{"number": pr}] if pr else [], "created_at": at, "updated_at": at,
+            "head_repository": {"full_name": repo}, "run_attempt": attempt,
+            "_jobs": {"build": conclusion if build is None else build, "slo-rules": slo}}
 
 
 def pull(number, body="", merged_at="2026-12-08T02:00:00Z", sha="aaaaaaa000", ref="feat/x"):
@@ -81,6 +84,9 @@ class CollectTestCase(unittest.TestCase):
             r["repos/{0}/actions/runs/{1}/artifacts".format(REPO, x["id"])] = {"artifacts": arts}
             if text is not None:
                 r["repos/{0}/actions/artifacts/{1}/zip".format(REPO, 900 + x["id"])] = {"zip": text}
+            if x["_jobs"].get("build") != "missing":
+                r["repos/{0}/actions/runs/{1}/jobs".format(REPO, x["id"])] = {
+                    "jobs": [{"name": k, "conclusion": v} for k, v in x["_jobs"].items()]}
         with open(self.routes_path, "w", encoding="utf-8") as f:
             json.dump(r, f)
 
@@ -116,19 +122,52 @@ class CollectTestCase(unittest.TestCase):
 
 class CollectTest(CollectTestCase):
 
-    def test_アーティファクトのciの事象を入れ_ci以外の出どころは捨てる(self):
-        art = jl({"at": "2026-12-08T01:00:00Z", "source": "ci", "rule": "log/stdout", "fp": "f1", "outcome": "open", "pr": 5},
+    def test_アーティファクトのciの事象を入れ_ci以外の出どころは捨て_prとcommitはAPIの値にする(self):
+        art = jl({"at": "2026-12-08T01:00:00Z", "source": "ci", "rule": "log/stdout", "fp": "f1", "outcome": "open",
+                  "pr": 99, "commit": "fffffff"},
                  {"at": "2026-12-08T01:00:00Z", "source": "human", "rule": "gap/x", "outcome": "open"},
                  {"at": "2026-12-08T01:00:00Z", "source": "ci", "rule": "ci/result", "status": "success", "outcome": "open"})
-        self.routes({1: art}, [run(1)], [])
+        self.routes({1: art}, [run(1, pr=5)], [])
         self.collect()
         rows = self.events()
         self.assertEqual([r["rule"] for r in rows], ["log/stdout", "ci/result"])
         self.assertTrue(all(r["recorded_by"] == "collect:artifact" and r["run"] == "1" for r in rows))
+        self.assertTrue(all((r["pr"], r["commit"]) == (5, "aaaaaaa") for r in rows))
+
+    def test_forkからの実行はアーティファクトを読まず_buildの結果からci_resultを作る(self):
+        art = jl({"source": "ci", "rule": "ci/result", "status": "success", "outcome": "open"})
+        self.routes({1: art}, [run(1, conclusion="failure", repo="evil/fork")], [])
+        self.collect()
+        rows = self.events()
+        self.assertEqual([(r["rule"], r["status"], r["recorded_by"]) for r in rows], [("ci/result", "failure", "collect:run")])
+        with open(self.routes_path + ".log", encoding="utf-8") as f:
+            self.assertNotIn("/zip", f.read())
+
+    def test_slo_rulesだけが落ちたmainへのpushはmain_redにしない(self):
+        self.routes({1: None}, [run(1, event="push", branch="main", conclusion="failure", build="success", slo="failure")], [])
+        self.collect()
+        (row,) = self.events()
+        self.assertEqual((row["status"], row["note"]), ("success", None))
+
+    def test_buildジョブが読めなければunknownにしてmain_redにしない(self):
+        self.routes({1: None}, [run(1, event="push", branch="main", conclusion="failure", build="missing")], [])
+        self.collect()
+        (row,) = self.events()
+        self.assertEqual((row["status"], row["note"]), ("unknown", None))
+
+    def test_再実行でattemptが増えた実行は取り込み直し_レポートは最後の結果を使う(self):
+        self.routes({1: None}, [run(1, conclusion="failure", at="2026-12-08T01:00:00Z")], [pull(5)])
+        self.collect()
+        self.routes({1: None}, [run(1, conclusion="success", attempt=2, at="2026-12-08T01:30:00Z")], [pull(5)])
+        self.collect()
+        self.collect()
+        self.assertEqual([(r["status"], r["attempt"]) for r in self.events() if r["rule"] == "ci/result"],
+                         [("failure", 1), ("success", 2)])
+        self.assertIn("| merged-red（最後のコミットの CI が緑でないままマージ） | 0 | - |", self.report())
 
     def test_アーティファクトが期限切れでも実行の情報からci_resultを作り_mainへのpushの失敗はmain_red(self):
-        self.routes({1: None}, [run(1, event="push", branch="main", conclusion="failure"),
-                                run(2, event="pull_request", conclusion="failure", pr=7)], [])
+        self.routes({1: None, 2: None}, [run(1, event="push", branch="main", conclusion="failure"),
+                                         run(2, event="pull_request", conclusion="failure", pr=7)], [])
         self.collect()
         rows = dict((r["run"], r) for r in self.events())
         self.assertEqual((rows["1"]["rule"], rows["1"]["status"], rows["1"]["note"], rows["1"]["recorded_by"]),
@@ -154,6 +193,26 @@ class CollectTest(CollectTestCase):
         self.assertNotIn("Bad-Key", rv)
         self.assertNotIn("nested", rv)
         self.assertEqual((rows[3]["commit"], rows[3]["at"]), ("aaaaaaa", "2026-12-08T02:00:00Z"))
+
+    def test_外から来たatは形を確かめ_events_の外にファイルを作らない(self):
+        body = "<!-- harness-events\n" + jl(
+            {"source": "stop", "rule": "a", "at": "../stat"},
+            {"source": "stop", "rule": "b", "at": "/tmp/harness-collect-escape"},
+            {"source": "stop", "rule": "c", "at": "2026-12-08T00:00:00Z", "file": "A.java\n## 偽の見出し"}) + "-->"
+        self.routes({}, [], [pull(5, body)])
+        self.collect()
+        self.assertEqual(sorted(os.listdir(self.data)), ["events", "state.json"])
+        self.assertEqual(os.listdir(os.path.join(self.data, "events")), ["2026-12.jsonl"])
+        self.assertFalse(os.path.exists("/tmp/harness-collect-escape.jsonl"))
+        rows = self.events()
+        self.assertEqual([r["at"] for r in rows[:3]], ["2026-12-08T02:00:00Z", "2026-12-08T02:00:00Z", "2026-12-08T00:00:00Z"])
+        self.assertEqual(rows[2]["file"], "A.java ## 偽の見出し")
+
+    def test_APIの時刻が変な形でも月のファイル名に使わずunknownに入れる(self):
+        self.routes({1: None}, [run(1, at="../../x")], [])
+        self.collect()
+        self.assertEqual(os.listdir(os.path.join(self.data, "events")), ["unknown.jsonl"])
+        self.assertEqual(sorted(os.listdir(self.data)), ["events", "state.json"])
 
     def test_マージされていないPRは入れない(self):
         self.routes({}, [], [pull(5, "<!-- harness-events\n" + jl({"source": "stop", "rule": "a"}) + "-->", merged_at=None)])

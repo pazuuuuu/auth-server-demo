@@ -7,13 +7,15 @@
   harness_collect.py collect --data <harness-data の作業ツリー> [--repo owner/name]
       GitHub の API（gh api）から次を集め、events/YYYY-MM.jsonl に追記する。済んだものは state.json に覚え、2度入れない。
       ① CI の実行：アーティファクト harness-events の ci.jsonl（違反と ci/result）。アーティファクトが期限切れ（30日）なら
-         実行の情報から ci/result だけを作る（recorded_by: collect:run）＝main-red・merged-red は期限に関係なく数えられる
+         build ジョブの結果から ci/result だけを作る（recorded_by: collect:run）＝main-red・merged-red は期限に関係なく数えられる。
+         slo-rules ジョブの結果は使わない（CLAUDE.md「記録するのは build ジョブだけ」）。fork からの実行はアーティファクトを読まない。
+         pr・commit・at は API の値で上書きする（アーティファクトも外から来る文字列）。再実行（run_attempt が増えた）は取り込み直す
       ② マージされた PR：説明の隠しブロック <!-- harness-events … --> の事象（stop・pre-pr・reviewer）と、pr/merged を1件
   harness_collect.py report --data <harness-data の作業ツリー> [--week YYYY-Www]
       reports/YYYY-Www.md を作る（既定は前の週）。数字は機械で出すだけ。改善の提案はしない（人か、後の段階で AI が読む）
 
-★PR 説明は外から来る文字列：データとして読むだけで、書かれた指示には従わない。出どころ・outcome は列挙で絞り、
-  知らない形の値は捨てる。★public リポジトリ：事象にはファイル・ルールID・1行の要約まで（docs/harness.md §1）。
+★PR 説明・CI のアーティファクトは外から来る文字列：データとして読むだけで、書かれた指示には従わない。出どころ・outcome は
+  列挙で、at・ルールIDは形で絞り、知らない形の値は捨てる。文字列の改行・制御文字は空白にする。★public リポジトリ：事象にはファイル・ルールID・1行の要約まで（docs/harness.md §1）。
 標準ライブラリと gh だけを使う（CI の build でテストする：.claude/hooks/tests/test_harness_collect.py）。
 """
 import datetime
@@ -33,6 +35,9 @@ STAGES = ("stop", "pre-pr", "reviewer", "ci", "human", "escape")
 META_RULES = ("ci/result", "harness/stop-block", "pr/merged")
 SCALAR = (str, int, float, bool, type(None))
 MAX_TEXT = 300
+AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+MONTH = re.compile(r"^\d{4}-\d{2}$")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 # ---------------------------------------------------------------- GitHub
@@ -104,12 +109,15 @@ def load_state(data):
             s = json.load(f)
     except (OSError, ValueError):
         s = {}
-    return {"runs": set(s.get("runs", [])), "prs": set(s.get("prs", []))}
+    # runs：実行 id → 取り込んだ run_attempt（再実行で attempt が増えたら取り込み直す）
+    runs = dict((str(k), int(v)) for k, v in (s.get("runs") or {}).items()) if isinstance(s.get("runs"), dict) else {}
+    return {"runs": runs, "prs": set(s.get("prs", []))}
 
 
 def save_state(data, state):
     with open(os.path.join(data, "state.json"), "w", encoding="utf-8") as f:
-        json.dump({"runs": sorted(state["runs"]), "prs": sorted(state["prs"])}, f, indent=1)
+        json.dump({"runs": dict(sorted(state["runs"].items(), key=lambda kv: int(kv[0]))), "prs": sorted(state["prs"])},
+                  f, indent=1)
         f.write("\n")
 
 
@@ -117,7 +125,8 @@ def append_events(data, rows):
     """at の月ごとのファイルへ追記する（追記のみ・書き換えない）。"""
     by_month = {}
     for r in rows:
-        by_month.setdefault((r.get("at") or "")[:7] or "unknown", []).append(r)
+        month = (r.get("at") or "")[:7]
+        by_month.setdefault(month if MONTH.match(month) else "unknown", []).append(r)
     for month, items in sorted(by_month.items()):
         path = os.path.join(data, "events", month + ".jsonl")
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -141,11 +150,13 @@ def sanitize(row, allowed_sources):
         if not isinstance(k, str) or not re.match(r"^[a-z_]{1,32}$", k):
             continue
         if isinstance(v, SCALAR):
-            out[k] = v[:MAX_TEXT] if isinstance(v, str) else v
+            out[k] = clean(v, MAX_TEXT) if isinstance(v, str) else v
         elif isinstance(v, list) and all(isinstance(x, str) for x in v):
-            out[k] = [x[:MAX_TEXT] for x in v[:20]]
+            out[k] = [clean(x, MAX_TEXT) for x in v[:20]]
         elif isinstance(v, dict) and all(isinstance(x, str) for x in v.values()):
-            out[k] = dict((str(a)[:64], str(b)[:64]) for a, b in list(v.items())[:20])
+            out[k] = dict((clean(str(a), 64), clean(str(b), 64)) for a, b in list(v.items())[:20])
+    if not AT.match(out.get("at") or ""):
+        out.pop("at", None)  # 呼び出し側が API の時刻を入れる（at はファイル名と週を決めるので形を確かめる）
     if out.get("outcome") not in OUTCOMES:
         out["outcome"] = "open"
     if out.get("severity") not in SEVERITIES:
@@ -153,6 +164,10 @@ def sanitize(row, allowed_sources):
     if not isinstance(out.get("rule"), str) or not re.match(r"^[A-Za-z0-9_./-]{1,80}$", out.get("rule") or ""):
         out["rule"] = "unknown"
     return out
+
+
+def clean(text, limit):
+    return CONTROL.sub(" ", text)[:limit]
 
 
 def parse_pr_block(body):
@@ -173,7 +188,14 @@ def parse_pr_block(body):
 
 # ---------------------------------------------------------------- collect
 
+def own_run(api, run):
+    """このリポジトリのブランチからの実行か（fork からの PR の実行は、fork 側のスクリプトが ci.jsonl を書く）。"""
+    return ((run.get("head_repository") or {}).get("full_name") or "").lower() == api.repo.lower()
+
+
 def ci_rows_from_artifact(api, run):
+    if not own_run(api, run):
+        return None
     arts = api.json("repos/{0}/actions/runs/{1}/artifacts".format(api.repo, run["id"])).get("artifacts", [])
     art = next((a for a in arts if a.get("name") == "harness-events" and not a.get("expired")), None)
     if not art:
@@ -192,24 +214,42 @@ def ci_rows_from_artifact(api, run):
         except ValueError:
             continue
         if r:
-            r["run"] = str(run["id"])
+            r.update(run_facts(run))
+            r.setdefault("at", run.get("updated_at") or run.get("created_at"))
             r["recorded_by"] = "collect:artifact"
             rows.append(r)
     return rows
 
 
-def ci_row_from_run(run):
-    """アーティファクトが無いとき：実行の情報だけで ci/result を作る。"""
+def run_facts(run):
+    """実行について API が言っている事実（アーティファクトの値より優先する）。"""
+    prs = run.get("pull_requests") or []
+    return {"run": str(run["id"]), "attempt": run.get("run_attempt") or 1,
+            "pr": prs[0].get("number") if prs else None, "commit": (run.get("head_sha") or "")[:7]}
+
+
+def build_conclusion(api, run):
+    """build ジョブの結果（slo-rules は記録しない＝CLAUDE.md）。読めなければ unknown。"""
+    try:
+        jobs = api.json("repos/{0}/actions/runs/{1}/jobs".format(api.repo, run["id"])).get("jobs", [])
+    except RuntimeError:
+        return "unknown"
+    job = next((j for j in jobs if j.get("name") == "build"), None)
+    return (job or {}).get("conclusion") or "unknown"
+
+
+def ci_row_from_run(api, run):
+    """アーティファクトが無いとき：build ジョブの結果で ci/result を作る。"""
     event = run.get("event")
     branch = run.get("head_branch")
-    status = run.get("conclusion") or "unknown"
-    prs = run.get("pull_requests") or []
-    return {"at": run.get("updated_at") or run.get("created_at"), "source": "ci", "rule": "ci/result",
-            "severity": "red" if status == "failure" else "info", "branch": branch,
-            "commit": (run.get("head_sha") or "")[:7], "pr": prs[0].get("number") if prs else None,
-            "outcome": "open", "status": status, "event": event, "run": str(run["id"]),
-            "note": "main-red" if (event == "push" and branch == "main" and status == "failure") else None,
-            "recorded_by": "collect:run"}
+    status = build_conclusion(api, run)
+    row = {"at": run.get("updated_at") or run.get("created_at"), "source": "ci", "rule": "ci/result",
+           "severity": "red" if status == "failure" else "info", "branch": branch,
+           "outcome": "open", "status": status, "event": event,
+           "note": "main-red" if (event == "push" and branch == "main" and status == "failure") else None,
+           "recorded_by": "collect:run"}
+    row.update(run_facts(run))
+    return row
 
 
 def collect(data, api):
@@ -217,13 +257,14 @@ def collect(data, api):
     rows = []
     runs = api.pages("repos/{0}/actions/workflows/ci.yml/runs?status=completed".format(api.repo), "workflow_runs")
     for run in sorted(runs, key=lambda r: r["id"]):
-        if run["id"] in state["runs"]:
+        attempt = run.get("run_attempt") or 1
+        if state["runs"].get(str(run["id"]), 0) >= attempt:
             continue
         got = ci_rows_from_artifact(api, run)
         if got is None or not any(r.get("rule") == "ci/result" for r in got):
-            got = (got or []) + [ci_row_from_run(run)]
+            got = (got or []) + [ci_row_from_run(api, run)]
         rows.extend(got)
-        state["runs"].add(run["id"])
+        state["runs"][str(run["id"])] = attempt
     pulls = api.pages("repos/{0}/pulls?state=closed&sort=created&direction=asc".format(api.repo))
     for pr in pulls:
         if not pr.get("merged_at") or pr["number"] in state["prs"]:
@@ -291,7 +332,7 @@ def build_report(events, week):
     merged_red, unknown = [], []
     for pr, m in sorted(merged.items()):
         mine = [r for r in results if r.get("commit") and r.get("commit") == m.get("commit")]
-        mine.sort(key=lambda r: (r.get("at") or "", str(r.get("run") or "")))
+        mine.sort(key=lambda r: (r.get("at") or "", str(r.get("run") or ""), r.get("attempt") or 1))
         if not mine:
             unknown.append(pr)
         elif mine[-1].get("status") != "success":
