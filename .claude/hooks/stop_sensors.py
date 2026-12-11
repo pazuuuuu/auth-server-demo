@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Stop フック：ターンを終える前に、計算系のセンサー（コンパイル＋規約テスト）を流す。
-pazuuuuu/webmailer の .claude/hooks/stop_sensors.py を移したもの（docs/harness.md §2）。
+"""Stop フック：ターンを終える前に、計算系のセンサー（コンパイル＋規約テスト）を流す（docs/harness.md §2）。
 
 - src/・pom.xml に「未コミットの変更」か「main に無いコミット」があるときだけ動く（docs だけの変更では動かない）。
 - 走らせるのは `./mvnw test -Dtest=*RulesTest`：コンパイルし、規約センサー（AuthRulesTest・CanaryRulesTest）を流す。
@@ -15,7 +14,7 @@ pazuuuuu/webmailer の .claude/hooks/stop_sensors.py を移したもの（docs/h
 
 違反の文言は surefire のレポート（UTF-8）から読む。コンソール出力はロケール次第で日本語が化けるため。
 判定できないとき（mvnw が無い等）は止めない。
-「設計書が先」（webmailer の design_first.py）は入れていない（docs/harness.md §6 Q3＝案A）。
+「設計書が先」のチェックは入れていない（docs/harness.md §6 Q3＝案A）。
 """
 import glob
 import hashlib
