@@ -248,7 +248,7 @@
 | 部品 | 置き場所 | 備考 |
 |---|---|---|
 | 収集とレポート | `.claude/hooks/harness_collect.py` | `collect`：CI の実行（アーティファクト `harness-events`。期限切れなら **`build` ジョブの結果**から `ci/result` だけを作る＝`recorded_by: collect:run`。`slo-rules` の結果は使わない＝CLAUDE.md「記録するのは `build` ジョブだけ」）と、マージされた PR の説明の隠しブロック（stop・pre-pr・reviewer）と `pr/merged` を、`events/YYYY-MM.jsonl` に追記する。済んだ実行（実行 id と `run_attempt`）と PR は `state.json` に覚えて2度入れない。再実行で `run_attempt` が増えた実行は、`build` ジョブの結果から `ci/result` を作り直す（前の回のアーティファクトと見分けられないので、再実行ではアーティファクトを読まない。レポートは同じコミットの最後の結果を使う）。`report`：`reports/YYYY-Www.md`（既定は前の週） |
-| 定期実行 | `.github/workflows/harness-collect.yml` | 毎週月曜 01:23 UTC（10:23 JST）と手動（`workflow_dispatch`。週を指定できる）。`harness-data` に書くのはこのワークフローだけ（書き手を1つ） |
+| 定期実行 | `.github/workflows/harness-collect.yml` | 毎週月曜 01:23 UTC（10:23 JST）と手動（`workflow_dispatch`。週を指定できる）。`harness-data` に書くのはこのワークフローだけ（書き手を1つ）。初回はマージ後に手動で1回動かし、今までの分を取り込む（2026-12-11 利用者判断・PR #12 案A） |
 | テスト | `.claude/hooks/tests/test_harness_collect.py` | 22件。偽の `gh` を PATH に置き、別プロセスで呼ぶ（§7.1 のフックのテストと同じ考え方）。CI の `build` で流れる |
 | 記録の置き場所 | 孤立ブランチ `harness-data` | `events/`（追記のみ）・`reports/`・`state.json`・`README.md`。main と履歴を共有しない |
 
