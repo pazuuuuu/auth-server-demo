@@ -268,7 +268,7 @@
 - **外から来る文字列**：PR 説明と CI のアーティファクトはデータとして JSON の行を読むだけ。出どころは stop・pre-pr・reviewer、CI のアーティファクトは ci だけを受け付け、outcome・severity は列挙、ルールIDと `at` は形（ルールIDは英数字と `_./-`、`at` は `YYYY-MM-DDThh:mm:ssZ`）で絞り、値は300字で切り、改行・制御文字は空白にする。知らないキー・入れ子は捨てる。`at` は月のファイル名と週を決めるので、形が違えば API の時刻（PR はマージの時刻・CI は実行の時刻）を入れ、ファイル名の前にも月の形を確かめる（`events/` の外に書かせない）
 - **集計の元は API から作ったものだけ**：`ci/result`・`pr/merged` は PR 説明からは受け付けず（`harness/stop-block` も出どころ stop からだけ）、レポートも `recorded_by` が `collect:run`・`collect:artifact`・`collect:pr` のものだけで main-red・merged-red・マージされた PR を数える（PR 説明に偽の success や main-red を書いても数字は変わらない）
 - **CI のアーティファクトも外から来る**：fork からの PR の実行は fork 側のスクリプトが `ci.jsonl` を書くので、このリポジトリのブランチからの実行（`head_repository`）でなければアーティファクトを読まず、`build` ジョブの結果だけを使う。`pr`・`commit`・`run` はアーティファクトの値でなく API の値で上書きする
-- **書き込み権限**：`contents: write` を持つのは定期実行のワークフローだけで、`pull_request` では動かない（PR のコードが書き込み権限で動くことはない）。取り出し（checkout）は2つとも `persist-credentials: false` にし、トークンは push の段でだけ渡す（外の入力を処理するあいだ、書き込みトークンをディスクに置かない。ただし収集の段の環境変数 `GH_TOKEN` は同じトークン＝§8.5）。ビルド用の `ci.yml` は今までどおり `contents: read`（ビルドの CI には書き込み権限を渡さない。§4）
+- **書き込み権限**：`contents: write` を持つのは定期実行のワークフローだけで、`pull_request` では動かない（PR のコードが書き込み権限で動くことはない）。取り出し（checkout）は2つとも `persist-credentials: false` にし、トークンは push の段でだけ渡す（外の入力を処理するあいだ、書き込みトークンをディスクに置かない。ただし収集の段の環境変数 `GH_TOKEN` は同じトークン＝§8.5）。これで足りるとして、ジョブは分けない（2026-12-11 利用者判断・PR #12 案A。外の入力の扱いを広げるときに分ける）。ビルド用の `ci.yml` は今までどおり `contents: read`（ビルドの CI には書き込み権限を渡さない。§4）
 - **public**：事象はファイル・ルールID・1行の要約まで（§1）。収集は記録の中身を増やさない
 
 ### 8.3 レポートの中身
