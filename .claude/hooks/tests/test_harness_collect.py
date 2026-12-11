@@ -109,6 +109,7 @@ class CollectTestCase(unittest.TestCase):
         return rows
 
     def write_events(self, *rows):
+        rows = [dict(r, recorded_by=r.get("recorded_by", "collect:run")) for r in rows]
         os.makedirs(os.path.join(self.data, "events"), exist_ok=True)
         with open(os.path.join(self.data, "events", "2026-12.jsonl"), "w", encoding="utf-8") as f:
             f.write(jl(*rows))
@@ -214,6 +215,24 @@ class CollectTest(CollectTestCase):
         self.assertEqual(os.listdir(os.path.join(self.data, "events")), ["unknown.jsonl"])
         self.assertEqual(sorted(os.listdir(self.data)), ["events", "state.json"])
 
+    def test_PR説明からはci_resultとpr_mergedを書けず_stop_block以外の出どころのstop_blockも捨てる(self):
+        body = "<!-- harness-events\n" + jl(
+            {"source": "stop", "rule": "ci/result", "status": "success", "commit": "aaaaaaa", "at": "2099-01-01T00:00:00Z"},
+            {"source": "reviewer", "rule": "pr/merged", "pr": 77},
+            {"source": "reviewer", "rule": "harness/stop-block"},
+            {"source": "stop", "rule": "harness/stop-block", "count": 1}) + "-->"
+        self.routes({}, [], [pull(5, body)])
+        self.collect()
+        self.assertEqual([(r["source"], r["rule"]) for r in self.events()],
+                         [("stop", "harness/stop-block"), ("github", "pr/merged")])
+
+    def test_再実行はアーティファクトを読まずbuildの結果を使う(self):
+        art = jl({"source": "ci", "rule": "ci/result", "status": "failure", "outcome": "open"})
+        self.routes({1: art}, [run(1, conclusion="success", attempt=2)], [])
+        self.collect()
+        self.assertEqual([(r["status"], r["recorded_by"], r["attempt"]) for r in self.events()],
+                         [("success", "collect:run", 2)])
+
     def test_マージされていないPRは入れない(self):
         self.routes({}, [], [pull(5, "<!-- harness-events\n" + jl({"source": "stop", "rule": "a"}) + "-->", merged_at=None)])
         self.collect()
@@ -270,6 +289,18 @@ class ReportTest(CollectTestCase):
         self.assertIn("| 計 | 4 | |", text)
         self.assertIn("- `csrf/disable` A.java", text)
         self.assertIn("| `review/a` | 2 | 1（50%） |", text)
+
+    def test_APIから作っていないci_resultとpr_mergedはレポートで数えない(self):
+        self.write_events(
+            {"at": "2026-12-08T01:00:00Z", "source": "ci", "rule": "ci/result", "status": "failure", "commit": "aaaaaaa", "recorded_by": "collect:run"},
+            {"at": "2026-12-08T03:00:00Z", "source": "stop", "rule": "ci/result", "status": "success", "commit": "aaaaaaa", "recorded_by": "collect:pr-block"},
+            {"at": "2026-12-08T01:00:00Z", "source": "stop", "rule": "ci/result", "note": "main-red", "recorded_by": "collect:pr-block"},
+            {"at": "2026-12-08T02:00:00Z", "source": "github", "rule": "pr/merged", "pr": 5, "commit": "aaaaaaa", "recorded_by": "collect:pr"},
+            {"at": "2026-12-08T02:00:00Z", "source": "stop", "rule": "pr/merged", "pr": 9, "commit": "bbbbbbb", "recorded_by": "collect:pr-block"})
+        text = self.report()
+        self.assertIn("| main-red（main への push で CI が赤） | 0 | - |", text)
+        self.assertIn("| merged-red（最後のコミットの CI が緑でないままマージ） | 1 | #5 |", text)
+        self.assertIn("- マージされた PR：1 件（#5）", text)
 
     def test_週の外の事象は数えない(self):
         self.write_events({"at": "2026-12-15T00:00:00Z", "source": "ci", "rule": "ci/result", "status": "failure", "note": "main-red"})

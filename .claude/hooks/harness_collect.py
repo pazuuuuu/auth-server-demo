@@ -9,7 +9,8 @@
       ① CI の実行：アーティファクト harness-events の ci.jsonl（違反と ci/result）。アーティファクトが期限切れ（30日）なら
          build ジョブの結果から ci/result だけを作る（recorded_by: collect:run）＝main-red・merged-red は期限に関係なく数えられる。
          slo-rules ジョブの結果は使わない（CLAUDE.md「記録するのは build ジョブだけ」）。fork からの実行はアーティファクトを読まない。
-         pr・commit・at は API の値で上書きする（アーティファクトも外から来る文字列）。再実行（run_attempt が増えた）は取り込み直す
+         pr・commit・run・attempt は API の値で上書きする（アーティファクトも外から来る文字列）。at は形を確かめ、違えば API の時刻。
+         再実行（run_attempt が増えた）は build ジョブの結果から ci/result を作り直す（前の回のアーティファクトは使わない）
       ② マージされた PR：説明の隠しブロック <!-- harness-events … --> の事象（stop・pre-pr・reviewer）と、pr/merged を1件
   harness_collect.py report --data <harness-data の作業ツリー> [--week YYYY-Www]
       reports/YYYY-Www.md を作る（既定は前の週）。数字は機械で出すだけ。改善の提案はしない（人か、後の段階で AI が読む）
@@ -33,6 +34,8 @@ PR_BLOCK_SOURCES = ("stop", "pre-pr", "reviewer")
 # 段の順（前ほど安い）。漏れ率は「その指摘が初めて捕まった段」で数える
 STAGES = ("stop", "pre-pr", "reviewer", "ci", "human", "escape")
 META_RULES = ("ci/result", "harness/stop-block", "pr/merged")
+# 集計の元（ci/result・pr/merged）は API から作ったものだけを信じる。PR 説明からは書けない
+TRUSTED = ("collect:run", "collect:artifact", "collect:pr")
 SCALAR = (str, int, float, bool, type(None))
 MAX_TEXT = 300
 AT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -194,8 +197,8 @@ def own_run(api, run):
 
 
 def ci_rows_from_artifact(api, run):
-    if not own_run(api, run):
-        return None
+    if not own_run(api, run) or (run.get("run_attempt") or 1) > 1:
+        return None  # fork の実行・再実行（前の回のアーティファクトと見分けられない）は build ジョブの結果だけを使う
     arts = api.json("repos/{0}/actions/runs/{1}/artifacts".format(api.repo, run["id"])).get("artifacts", [])
     art = next((a for a in arts if a.get("name") == "harness-events" and not a.get("expired")), None)
     if not art:
@@ -271,6 +274,10 @@ def collect(data, api):
             continue
         for raw in parse_pr_block(pr.get("body")):
             r = sanitize(raw, PR_BLOCK_SOURCES)
+            if r and r["rule"] in ("ci/result", "pr/merged"):
+                continue  # 集計の元は API から作る
+            if r and r["rule"] == "harness/stop-block" and r["source"] != "stop":
+                continue
             if r:
                 r["pr"] = pr["number"]
                 r["recorded_by"] = "collect:pr-block"
@@ -319,6 +326,7 @@ def pct(n, total):
 
 def build_report(events, week):
     start, end = week_range(week)
+    events = [r for r in events if r.get("rule") not in ("ci/result", "pr/merged") or r.get("recorded_by") in TRUSTED]
     inweek = [r for r in events if parse_at(r.get("at")) and start <= parse_at(r.get("at")) < end]
     merged = dict((r["pr"], r) for r in inweek if r.get("rule") == "pr/merged")
     results = [r for r in events if r.get("rule") == "ci/result"]

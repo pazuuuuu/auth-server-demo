@@ -247,14 +247,15 @@
 
 | 部品 | 置き場所 | 備考 |
 |---|---|---|
-| 収集とレポート | `.claude/hooks/harness_collect.py` | `collect`：CI の実行（アーティファクト `harness-events`。期限切れなら **`build` ジョブの結果**から `ci/result` だけを作る＝`recorded_by: collect:run`。`slo-rules` の結果は使わない＝CLAUDE.md「記録するのは `build` ジョブだけ」）と、マージされた PR の説明の隠しブロック（stop・pre-pr・reviewer）と `pr/merged` を、`events/YYYY-MM.jsonl` に追記する。済んだ実行（実行 id と `run_attempt`）と PR は `state.json` に覚えて2度入れない。再実行で `run_attempt` が増えた実行は取り込み直す（レポートは同じコミットの最後の結果を使う）。`report`：`reports/YYYY-Www.md`（既定は前の週） |
+| 収集とレポート | `.claude/hooks/harness_collect.py` | `collect`：CI の実行（アーティファクト `harness-events`。期限切れなら **`build` ジョブの結果**から `ci/result` だけを作る＝`recorded_by: collect:run`。`slo-rules` の結果は使わない＝CLAUDE.md「記録するのは `build` ジョブだけ」）と、マージされた PR の説明の隠しブロック（stop・pre-pr・reviewer）と `pr/merged` を、`events/YYYY-MM.jsonl` に追記する。済んだ実行（実行 id と `run_attempt`）と PR は `state.json` に覚えて2度入れない。再実行で `run_attempt` が増えた実行は、`build` ジョブの結果から `ci/result` を作り直す（前の回のアーティファクトと見分けられないので、再実行ではアーティファクトを読まない。レポートは同じコミットの最後の結果を使う）。`report`：`reports/YYYY-Www.md`（既定は前の週） |
 | 定期実行 | `.github/workflows/harness-collect.yml` | 毎週月曜 01:23 UTC（10:23 JST）と手動（`workflow_dispatch`。週を指定できる）。`harness-data` に書くのはこのワークフローだけ（書き手を1つ） |
-| テスト | `.claude/hooks/tests/test_harness_collect.py` | 18件。偽の `gh` を PATH に置き、別プロセスで呼ぶ（§7.1 のフックのテストと同じ考え方）。CI の `build` で流れる |
+| テスト | `.claude/hooks/tests/test_harness_collect.py` | 22件。偽の `gh` を PATH に置き、別プロセスで呼ぶ（§7.1 のフックのテストと同じ考え方）。CI の `build` で流れる |
 | 記録の置き場所 | 孤立ブランチ `harness-data` | `events/`（追記のみ）・`reports/`・`state.json`・`README.md`。main と履歴を共有しない |
 
 ### 8.2 守り
 
 - **外から来る文字列**：PR 説明と CI のアーティファクトはデータとして JSON の行を読むだけ。出どころは stop・pre-pr・reviewer、CI のアーティファクトは ci だけを受け付け、outcome・severity は列挙、ルールIDと `at` は形（ルールIDは英数字と `_./-`、`at` は `YYYY-MM-DDThh:mm:ssZ`）で絞り、値は300字で切り、改行・制御文字は空白にする。知らないキー・入れ子は捨てる。`at` は月のファイル名と週を決めるので、形が違えば API の時刻（PR はマージの時刻・CI は実行の時刻）を入れ、ファイル名の前にも月の形を確かめる（`events/` の外に書かせない）
+- **集計の元は API から作ったものだけ**：`ci/result`・`pr/merged` は PR 説明からは受け付けず（`harness/stop-block` も出どころ stop からだけ）、レポートも `recorded_by` が `collect:run`・`collect:artifact`・`collect:pr` のものだけで main-red・merged-red・マージされた PR を数える（PR 説明に偽の success や main-red を書いても数字は変わらない）
 - **CI のアーティファクトも外から来る**：fork からの PR の実行は fork 側のスクリプトが `ci.jsonl` を書くので、このリポジトリのブランチからの実行（`head_repository`）でなければアーティファクトを読まず、`build` ジョブの結果だけを使う。`pr`・`commit`・`run` はアーティファクトの値でなく API の値で上書きする
 - **書き込み権限**：`contents: write` を持つのは定期実行のワークフローだけで、`pull_request` では動かない（PR のコードが書き込み権限で動くことはない）。取り出し（checkout）は2つとも `persist-credentials: false` にし、トークンは push の段でだけ渡す（外の入力を処理するあいだ、書き込みトークンをディスクに置かない。ただし収集の段の環境変数 `GH_TOKEN` は同じトークン＝§8.5）。ビルド用の `ci.yml` は今までどおり `contents: read`。webmailer の「CI に contents: write を渡さずに済む」を、「ビルドの CI には渡さない」に狭めて変えた（§4）
 - **public**：事象はファイル・ルールID・1行の要約まで（§1）。収集は記録の中身を増やさない
@@ -275,8 +276,8 @@
 ### 8.4 確かめたこと
 
 - 実データ（2026-12-11 時点：CI の実行 31・マージされた PR 11）で `collect` を流し、76件を取り込んだ。もう一度流して0件（2度入れない）。CI のアーティファクトはすべて期限切れだったので、`ci/result` は実行の情報から作られた。2026-W41〜W43 のレポートを出し、W43 では PR #9〜#11 の reviewer の指摘16件が漏れの表に出た
-- わざと破って確かめた（どれも `test_harness_collect.py` が落ちる）：outcome の列挙を外す／済んだ実行を覚えない／漏れを初めての段でなく最後の段で数える／抑止を漏れに入れる／merged-red を最初の CI で判定する／マージされていない PR も入れる／PR 説明の human も受け付ける。（`harness-reviewer` の指摘で直した後）実行全体の結果を使う／`at` の形を確かめない／月の形を確かめない／fork の実行のアーティファクトを読む／アーティファクトの pr・commit をそのまま使う／`run_attempt` を見ない／制御文字を残す
-- `harness-reviewer`（1周目）：🔴2件（期限切れのときに実行全体の結果を使い `slo-rules` だけの失敗も main-red にする・外から来た `at` をファイル名に使う）と🟡3件（fork の実行のアーティファクト・再実行・書き込みトークンの置き場所）を直した。実データでは成功以外の CI の実行が無かったので、2026-W41〜W43 のレポートの数字は直す前と同じ
+- わざと破って確かめた（どれも `test_harness_collect.py` が落ちる）：outcome の列挙を外す／済んだ実行を覚えない／漏れを初めての段でなく最後の段で数える／抑止を漏れに入れる／merged-red を最初の CI で判定する／マージされていない PR も入れる／PR 説明の human も受け付ける。（`harness-reviewer` の指摘で直した後）実行全体の結果を使う／`at` の形を確かめない／月の形を確かめない／fork の実行のアーティファクトを読む／アーティファクトの pr・commit をそのまま使う／`run_attempt` を見ない／制御文字を残す。（2周目の後）再実行でもアーティファクトを読む／PR 説明の ci/result・pr/merged を受け付ける／出どころが stop でない stop-block を受け付ける／レポートで `recorded_by` を見ない
+- `harness-reviewer`（1周目）：🔴2件（期限切れのときに実行全体の結果を使い `slo-rules` だけの失敗も main-red にする・外から来た `at` をファイル名に使う）と🟡3件（fork の実行のアーティファクト・再実行・書き込みトークンの置き場所）を直した。実データでは成功以外の CI の実行が無かったので、2026-W41〜W43 のレポートの数字は直す前と同じ。2周目：🔴0件・🟡4件。再実行のアーティファクト・PR 説明からのメタのルール・docstring の食い違いを直した。`state.json` の古い形式（1周目の版）は `harness-data` に書かれる前に直したので、移行の処理は入れていない
 
 ### 8.5 残り
 
