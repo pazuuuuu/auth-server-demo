@@ -30,7 +30,7 @@ v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件�
 | `auth-state` | RFC 6749 §4.1.2 | 認可コードの応答に、認可要求の `state` をそのまま返す | テスト | `RfcConformanceTest#認可コードの応答には認可要求のstateをそのまま返す` |
 | `auth-error-state` | RFC 6749 §4.1.2.1 | 登録済みの `redirect_uri` へ返すエラーにも `state` を付け、コードは出さない | テスト | `RfcConformanceTest#登録済みのredirect_uriへのエラーはstateを付けて返し認可コードを出さない` |
 | `auth-iss` | RFC 9207 | 認可の応答に `iss` を付けて、発行者の取り違え（mix-up）を防ぐ | 未 | 応答に `iss` は付いていない（2026-12-12 に確かめた）。発行者が1つだけで、クライアントが複数の発行者を使わないうちは影響が小さい。複数の発行者を相手にするクライアントを受けるときに見直す |
-| `consent` | RFC 6749 §10.2 | 同意が要るクライアントでは、利用者の同意なしにコードを出さない | 未 | 同意画面を出すことまでは確かめた（`RfcConformanceTest#同意画面は他のサイトの枠に入れさせない` の前提）。同意しない・同意の前にコードを出さないことのテストが無い（`docs/harness.md` §7.5 の残り） |
+| `consent` | RFC 6749 §10.2 | 同意が要るクライアントでは、利用者の同意なしにコードを出さない | 未 | 同意画面を出すことまでは確かめた（`clickjacking` 行の同意画面のテストの前提）。同意しない・同意の前にコードを出さないことのテストが無い（`docs/harness.md` §7.5 の残り） |
 | `code-once` | RFC 6749 §4.1.2 | 認可コードは一度だけ。二度目が来たら、そのコードで出したトークンも取り消す | テスト | `AuthorizationCodeFlowTest#認可コードは一度しか使えず二度目が来たら出したトークンも無効にする` |
 | `code-expiry` | RFC 6749 §4.1.2 | 認可コードの寿命は短くし（最長10分を推奨）、期限切れでは交換しない | テスト | `AuthorizationCodeFlowTest#期限切れの認可コードでは交換しない`・`RfcConformanceTest#認可コードの寿命は10分以内` |
 | `code-redirect-match` | RFC 6749 §4.1.3 | トークン要求の `redirect_uri` が認可要求と違えば交換しない | テスト | `AuthorizationCodeFlowTest#トークン要求のredirect_uriが認可要求と違えば交換しない` |
