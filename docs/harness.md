@@ -1,6 +1,6 @@
 # ハーネス設計（ガイドとセンサー）
 
-> 版 v0.11（RFC・OpenID Connect への適合の対応表とテスト＝`docs/rfc-conformance.md`・§7.7）／2026-12-12 ← v0.10（段階3：収集ルーチンと週次レポート・`harness-data` を作成）／2026-12-11 ← v0.9（リフレッシュトークンの使い回しを見つけたら失効させる）／2026-10-25 ← v0.8（段階2の「しないこと」のテスト：認可コード＋PKCE・ログイン）／2026-10-25 ← v0.7（フックそのもののテストを追加）／2026-10-25 ← v0.6（計測の規約を追加・`docs/SLO.md` §6 v0.3）／2026-10-17
+> 版 v0.12（対応表の「未」6件をテストにした・パスキーの利用者がトークンを受け取れない不具合を直した・認可の応答に `iss`＝§7.8）／2026-12-12 ← v0.11（RFC・OpenID Connect への適合の対応表とテスト＝`docs/rfc-conformance.md`・§7.7）／2026-12-12 ← v0.10（段階3：収集ルーチンと週次レポート・`harness-data` を作成）／2026-12-11 ← v0.9（リフレッシュトークンの使い回しを見つけたら失効させる）／2026-10-25 ← v0.8（段階2の「しないこと」のテスト：認可コード＋PKCE・ログイン）／2026-10-25 ← v0.7（フックそのもののテストを追加）／2026-10-25 ← v0.6（計測の規約を追加・`docs/SLO.md` §6 v0.3）／2026-10-17
 
 ## 0. 目的
 
@@ -80,13 +80,13 @@
 | `review/auth-enumeration` | 利用者の有無が応答・時間差で漏れないか | `createToken` は存在しない利用者で即 `null`（メール送信の分だけ時間差が出る） |
 | `review/reset-token` | 再設定トークンの強さ・保存（ハッシュで持つか）・一回限り・失効・他セッションの無効化 | ~~平文で in-memory の Map に保持~~→ v0.5 で DB にハッシュで保持・利用者ごとに1本（`docs/SLO.md` §7）。再設定後に既存のセッション・トークンを失効させていない |
 | `review/key-management` | 署名鍵の生成・保管・ローテーション | ~~起動ごとに RSA 鍵を生成~~→ v0.5 で環境変数 `JWT_SIGNING_KEY` から読む・kid はサムプリント・旧鍵を JWKS に並べられる（`docs/SLO.md` §7）。`app.jwt.allow-ephemeral-key` を本番で true にする抜け道は残る |
-| `review/authn-context` | `acr`・`amr` の決め方が確かか | クラス名に `WebAuthn` を含むかで判定（壊れやすい） |
+| `review/authn-context` | `acr`・`amr` の決め方が確かか | ~~クラス名に `WebAuthn` を含むかで判定（壊れやすい）~~→ v0.12 で型（`WebAuthnAuthentication`）で判定し、パスワード・パスキーそれぞれのテストを足した（§7.8）。`amr` は出していない |
 | `review/credential-store` | パスキー等の資格情報の保存先 | ~~`MapUserCredentialRepository`（in-memory）~~→ v0.5 で DB（`user_credentials`・`user_entities`・6.4 向けに自作）（`docs/SLO.md` §7） |
 | `review/token-lifetime` | アクセス・リフレッシュトークンの寿命と、スコープでの延長の妥当性 | `mobile_access` で30日。使い回し（3.1 `oauth/refresh-rotation`）と組み合わさると長命の漏えいになる |
 | `review/password-policy` | NIST SP 800-63B（漏えい済みパスワードとの照合・長さ・組み合わせ規則を課さない） | 拒否リストが7語だけ |
 | `review/test-negative` | 守りの分岐に「しないこと」のテストがあるか（CSRF 不一致で変えない、期限切れトークンで再設定しない 等） | テストが起動確認の1件だけ → v0.8 で一部済（§7.5。残りも §7.5） |
 | `review/public-repo` | 差分・PR・記録に秘密情報や個人情報が入っていないか | — |
-| `review/rfc-conformance` | （v0.11）認可・トークン・ディスカバリ・クライアントの設定・ID トークンの中身を変える差分で、`docs/rfc-conformance.md` の該当行の扱いと確かめるものが今の振る舞いと合っているか。新しい要件（エンドポイント・パラメータ・グラント）を足したのに行が無くないか | 「未」の行（`auth-iss`・`consent`・`id-token-acr`・`userinfo`・`revocation`・`introspection-auth`）＝§7.7 |
+| `review/rfc-conformance` | （v0.11）認可・トークン・ディスカバリ・クライアントの設定・ID トークンの中身を変える差分で、`docs/rfc-conformance.md` の該当行の扱いと確かめるものが今の振る舞いと合っているか。新しい要件（エンドポイント・パラメータ・グラント）を足したのに行が無くないか | ~~「未」の行（`auth-iss`・`consent`・`id-token-acr`・`userinfo`・`revocation`・`introspection-auth`）＝§7.7~~→ v0.12 で0件（§7.8） |
 
 ## 4. 判断表
 
@@ -229,7 +229,7 @@
   - リフレッシュトークンの使い回しを見つけても、今有効なトークンを失効させない（RFC 9700 §4.14.2。テストは「失効させない」を正しいとして固定しないよう、使い回しの後を assert していない）。→ **2026-10-25 利用者判断：案A＝次の PR で入れる**（使い回しを見つけたら同じ authorization を丸ごと失効させる。入れたらテストで「失効させる」を assert する）→ v0.9 で入れた（§7.6）
   - コードの二度使いで取り消したアクセストークンが、JWT をローカルで検証する側では `exp` まで有効（直すなら参照型トークンか寿命を短くする）。→ **2026-10-25 利用者判断：案B＝JWT のまま、寿命が短い（既定5分）ことで受ける**（参照型にするとリソースサーバが毎回 introspection を呼ぶ。寿命を延ばすときはこの判断を見直す）
   - ~~別のクライアントに出した認可コードでは交換しない（RFC 6749 §4.1.3。テスト用に2つ目のクライアントが要る）~~→ v0.11 で入れた（§7.7）
-  - パスキーのログイン（`/webauthn/authenticate/*`）の「しないこと」・同意画面（`requireAuthorizationConsent`）を通る経路・再設定後に既存のセッションとトークンを失効させない件（§7.4）
+  - パスキーのログイン（`/webauthn/authenticate/*`）の「しないこと」・~~同意画面（`requireAuthorizationConsent`）を通る経路~~（v0.12 で入れた＝§7.8）・再設定後に既存のセッションとトークンを失効させない件（§7.4）
 
 ### 7.6 リフレッシュトークンの使い回しを見つけたら失効させる（v0.9・2026-10-25）
 
@@ -272,7 +272,26 @@
   - 別のクライアントに出したコードを交換しようとすると、Spring はそのコードを無効にする（正しいクライアントでも以後は交換できない）。漏れたコードを使われたときに安全側
   - テストを改名・削除したときは Stop フック（`*RulesTest`）でも落ちる。表（`docs/`）だけの変更は Stop フックの見張る範囲（`src/`・`pom.xml`）の外なので、CI と `/pre-pr` の `verify` で見る
   - 表の要約は、RFC の強さ（MUST／推奨）と、このサーバの方針（必須にしたもの）を分けて書く（v0.11 の reviewer 1周目 Y3）
-- 残り（表の `未`）：同意しない・同意の前にコードを出さないこと・userinfo・revocation・認証なしの introspection を拒む・`acr` の決め方・`iss`。③（実際に認証を提供する）で使う機能から順にテストを足す
+- 残り（表の `未`）：→ v0.12 で6件ともテストにした（§7.8）
+
+### 7.8 対応表の「未」をテストにする（v0.12・2026-12-12）
+
+§7.7 の表で `未` だった6件（`consent`・`userinfo`・`revocation`・`introspection-auth`・`id-token-acr`・`auth-iss`）にテストを足した。表は テスト28・規約1・対象外2（`未` は0）。
+
+| 行 | テスト（`RfcConformanceTest`） | 分かったこと・直したこと |
+|---|---|---|
+| `consent` | 同意の前には転送もコードもなく、同意したらコードを出す／何も同意しなければ `access_denied` を認可要求の `state` 付きで返す | Spring の振る舞いどおり。テストは利用者名を毎回変える（同意は保存されるので、同じ利用者だと2回目から同意画面が出ない） |
+| `userinfo` | アクセストークンで答え、`sub` は ID トークンと同じ／トークンが無い・取り消したトークンには 401 | 同上 |
+| `revocation` | 認証なし・別のクライアントでは取り消さず、自分のクライアントなら取り消せる | 同上 |
+| `introspection-auth` | 認証なしには 401 で答えない | 同上 |
+| `id-token-acr` | パスワードでログインしたら Password、パスキーなら PublicKey の `acr` | **不具合を見つけて直した**（下） |
+| `auth-iss` | 認可の応答（コード・エラー）に `iss`＝発行者、メタデータに `authorization_response_iss_parameter_supported: true`（OIDC・RFC 8414 の両方） | **入れた**（下） |
+
+- **パスキーの利用者はトークンを受け取れなかった**：Spring Authorization Server は認可を `oauth2_authorization` に保存するとき、ログインした認証（principal）を Jackson で JSON にする。Spring Security 6.4 には `WebAuthnAuthentication` の mixin が無いため、「allowlist に無い」として認可コードの段で失敗していた（パスワードのログインでは起きない）。→ `WebAuthnJacksonModule`（mixin：利用者名・user handle・表示名・権限だけを保存し、認証の詳細は保存しない）を、`JdbcOAuth2AuthorizationService` の ObjectMapper（既定と同じ `SecurityJackson2Modules`・`OAuth2AuthorizationServerJackson2Module` に足しただけ）に入れた。あわせて `acr` の判定をクラス名の文字列から型（`instanceof WebAuthnAuthentication`）にした
+  - 既存の DB への影響：表の形は変わらない。パスワードの利用者の行は今までと同じ JSON。Spring Security の版を上げて同じ mixin が入ったら、自前のものと食い違わないか確かめる（入っていれば自前のものを外す）
+- **`iss`（RFC 9207）**：Spring Authorization Server 1.4 は付けないので、認可エンドポイントの応答の処理（`IssuerAuthorizationResponse`）を差し替えた。中身は Spring の既定の応答と同じ形に `iss` を足しただけで、転送先が確かめられていないエラー（登録の無い `redirect_uri` 等）は既定どおり転送せず 400。クライアントは知らない引数を無視するので、今のクライアントには影響しない
+- 書き方の注意：`Accept` の無い要求で、認証の要るエンドポイント（userinfo・revoke・introspect）を認証なしに呼ぶと、401 でなくログイン画面への 302 になる（`SecurityConfig` の `LoginUrlAuthenticationEntryPoint` が `text/html` に `*/*` も当てる）。答えはしないので守りとしては足りる。テストは `Accept: application/json` で 401、`Accept` なしで「200 でなく本文に情報が無い」を見る
+- わざと破って確かめた：mixin を外す → パスキーの `acr` のテストが allowlist の例外で落ちる。パスキーの判定を外す → パスキーの `acr` が落ちる。`iss` の応答の処理を外す → `iss` のテストが落ちる。エラーの処理で転送先の確認を外す → 既存の「登録の無い redirect_uri へは転送しない」が落ちる。エラーで `state` を付けない → `access_denied` と `invalid_scope` のテストが落ちる。同意・userinfo・revocation・introspection は Spring の振る舞いで、壊せる1行は無い
 
 ## 8. 段階3：収集ルーチンと週次レポート（v0.10・2026-12-11）
 

@@ -25,11 +25,18 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.web.webauthn.api.Bytes;
+import org.springframework.security.web.webauthn.api.ImmutablePublicKeyCredentialUserEntity;
+import org.springframework.security.web.webauthn.authentication.WebAuthnAuthentication;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
+import org.springframework.http.MediaType;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -40,6 +47,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -201,17 +209,9 @@ class RfcConformanceTest {
 
     @Test
     void 別のクライアントに出した認可コードでは交換しない() throws Exception {
-        String otherId = "other-client-" + UUID.randomUUID();
-        String otherSecret = "other-client-secret-0123456789abcdef";
-        clients.save(RegisteredClient.withId(UUID.randomUUID().toString())
-                .clientId(otherId)
-                .clientSecret(passwordEncoder.encode(otherSecret))
-                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
-                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-                .redirectUri(REDIRECT)
-                .scope(OidcScopes.OPENID)
-                .clientSettings(ClientSettings.builder().requireProofKey(true).build())
-                .build());
+        String[] other = otherClient();
+        String otherId = other[0];
+        String otherSecret = other[1];
         String code = code(null);
 
         MvcResult result = mvc.perform(tokenRequest(code).with(httpBasic(otherId, otherSecret))).andReturn();
@@ -222,11 +222,149 @@ class RfcConformanceTest {
         // invalid_grant（400）＝クライアントの認証は通ったうえで、コードとクライアントが結び付かないので拒んだ（認証の失敗なら 401 invalid_client）
     }
 
+    // --- 同意（RFC 6749 §10.2） ---
+
+    @Test
+    void 同意しなければ認可コードを出さずaccess_deniedをstateを付けて返す() throws Exception {
+        String user = "consent-" + UUID.randomUUID();
+        String consentState = consentState(user);
+
+        // 同意画面で何も選ばずに送る（openid だけは同意なしで許される scope）
+        MvcResult result = mvc.perform(post("/oauth2/authorize").with(user(user))
+                .param("client_id", CLIENT_ID).param("state", consentState)).andReturn();
+
+        MultiValueMap<String, String> params = redirectParams(result);
+        assertThat(params.getFirst("error")).isEqualTo("access_denied");
+        assertThat(params.getFirst("state")).isEqualTo("s");
+        assertThat(params.containsKey("code")).isFalse();
+    }
+
+    @Test
+    void 同意の前には認可コードを出さず同意したら出す() throws Exception {
+        String user = "consent-" + UUID.randomUUID();
+        MvcResult page = mvc.perform(withPkce(authorize(user, "openid profile", null))).andReturn();
+        assertThat(page.getResponse().getStatus()).isEqualTo(200);
+        assertThat(page.getResponse().getHeader("Location")).isNull();     // 同意の前はどこへも転送しない
+
+        MvcResult result = mvc.perform(post("/oauth2/authorize").with(user(user))
+                .param("client_id", CLIENT_ID).param("state", hiddenState(page)).param("scope", "profile")).andReturn();
+
+        MultiValueMap<String, String> params = redirectParams(result);
+        assertThat(params.getFirst("code")).isNotEmpty();
+        assertThat(params.getFirst("state")).isEqualTo("s");
+    }
+
+    // --- userinfo（OpenID Connect Core 1.0 §5.3） ---
+
+    @Test
+    void userinfoはアクセストークンで答えsubがIDトークンと同じ() throws Exception {
+        JsonNode tokens = body(mvc.perform(tokenRequest(code(null)).with(httpBasic(CLIENT_ID, SECRET))).andReturn());
+        String sub = decoder().decode(tokens.path("id_token").asText()).getSubject();
+
+        MvcResult result = mvc.perform(get("/userinfo").header("Authorization", "Bearer " + tokens.path("access_token").asText())).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(result).path("sub").asText()).isEqualTo(sub);
+    }
+
+    @Test
+    void userinfoはトークンが無いか取り消されていれば答えない() throws Exception {
+        assertThat(mvc.perform(get("/userinfo").accept(MediaType.APPLICATION_JSON)).andReturn().getResponse().getStatus()).isEqualTo(401);
+        assertNoData(mvc.perform(get("/userinfo")).andReturn());    // Accept の無い要求はログイン画面へ転送する（答えはしない）
+
+        String accessToken = body(mvc.perform(tokenRequest(code(null)).with(httpBasic(CLIENT_ID, SECRET))).andReturn())
+                .path("access_token").asText();
+        revoke(accessToken, httpBasic(CLIENT_ID, SECRET));
+
+        MvcResult result = mvc.perform(get("/userinfo").accept(MediaType.APPLICATION_JSON).header("Authorization", "Bearer " + accessToken)).andReturn();
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
+        assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain("\"sub\"");
+    }
+
+    // --- 取り消し（RFC 7009） ---
+
+    @Test
+    void 取り消しはクライアントを認証しそのクライアントのトークンだけを取り消す() throws Exception {
+        String accessToken = body(mvc.perform(tokenRequest(code(null)).with(httpBasic(CLIENT_ID, SECRET))).andReturn())
+                .path("access_token").asText();
+        String[] other = otherClient();
+
+        // 認証なし・別のクライアントでは取り消さない
+        assertThat(mvc.perform(post("/oauth2/revoke").accept(MediaType.APPLICATION_JSON).param("token", accessToken))
+                .andReturn().getResponse().getStatus()).isEqualTo(401);
+        assertNoData(mvc.perform(post("/oauth2/revoke").param("token", accessToken)).andReturn());
+        assertThat(mvc.perform(post("/oauth2/revoke").with(httpBasic(other[0], other[1])).param("token", accessToken))
+                .andReturn().getResponse().getStatus()).isIn(400, 401);
+        assertThat(active(accessToken)).isTrue();
+
+        // 自分のクライアントなら取り消せる（対照）
+        revoke(accessToken, httpBasic(CLIENT_ID, SECRET));
+        assertThat(active(accessToken)).isFalse();
+    }
+
+    // --- introspection（RFC 7662 §2.1・§4） ---
+
+    @Test
+    void introspectionは認証の無い呼び出し元には答えない() throws Exception {
+        String accessToken = body(mvc.perform(tokenRequest(code(null)).with(httpBasic(CLIENT_ID, SECRET))).andReturn())
+                .path("access_token").asText();
+
+        MvcResult result = mvc.perform(post("/oauth2/introspect").accept(MediaType.APPLICATION_JSON).param("token", accessToken)).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
+        assertNoData(mvc.perform(post("/oauth2/introspect").param("token", accessToken)).andReturn());
+        assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain("\"active\"");
+        assertThat(active(accessToken)).isTrue();   // 対照：認証すれば答える
+    }
+
+    // --- acr（OpenID Connect Core 1.0 §2） ---
+
+    @Test
+    void acrはパスワードでログインしたらパスワードを示す() throws Exception {
+        JsonNode tokens = body(mvc.perform(tokenRequest(code(null)).with(httpBasic(CLIENT_ID, SECRET))).andReturn());
+
+        assertThat(decoder().decode(tokens.path("id_token").asText()).getClaimAsString("acr")).isEqualTo(SecurityConstants.ACR_PASSWORD);
+    }
+
+    @Test
+    void acrはパスキーでログインしたらパスキーを示す() throws Exception {
+        WebAuthnAuthentication passkey = new WebAuthnAuthentication(ImmutablePublicKeyCredentialUserEntity.builder()
+                .name("carol").id(Bytes.random()).displayName("carol").build(), AuthorityUtils.createAuthorityList("ROLE_USER"));
+        MultiValueMap<String, String> params = redirectParams(mvc.perform(withPkce(authorize("openid", null)).with(authentication(passkey))).andReturn());
+
+        JsonNode tokens = body(mvc.perform(tokenRequest(params.getFirst("code")).with(httpBasic(CLIENT_ID, SECRET))).andReturn());
+
+        assertThat(decoder().decode(tokens.path("id_token").asText()).getClaimAsString("acr")).isEqualTo(SecurityConstants.ACR_PASSKEY);
+    }
+
+    // --- 認可の応答の iss（RFC 9207） ---
+
+    @Test
+    void 認可の応答とエラーには発行者のissを付けメタデータでも示す() throws Exception {
+        String issuer = body(mvc.perform(get("/.well-known/openid-configuration")).andReturn()).path("issuer").asText();
+
+        MultiValueMap<String, String> ok = redirectParams(mvc.perform(withPkce(authorize("openid", null))).andReturn());
+        MultiValueMap<String, String> error = redirectParams(mvc.perform(withPkce(authorize("openid unknown_scope", null))).andReturn());
+
+        assertThat(ok.getFirst("code")).isNotEmpty();
+        assertThat(UriUtils.decode(ok.getFirst("iss"), StandardCharsets.UTF_8)).isEqualTo(issuer);
+        assertThat(error.getFirst("error")).isEqualTo("invalid_scope");
+        assertThat(UriUtils.decode(error.getFirst("iss"), StandardCharsets.UTF_8)).isEqualTo(issuer);
+        for (String path : List.of("/.well-known/openid-configuration", "/.well-known/oauth-authorization-server")) {
+            assertThat(body(mvc.perform(get(path)).andReturn()).path("authorization_response_iss_parameter_supported").asBoolean())
+                    .as(path).isTrue();
+        }
+    }
+
     // --- 補助 ---
 
     /** Spring Authorization Server は認可要求のパラメータをクエリ文字列からだけ読むので queryParam で渡す。 */
     private static MockHttpServletRequestBuilder authorize(String scope, String nonce) {
-        MockHttpServletRequestBuilder request = get("/oauth2/authorize").with(user("carol"))
+        return authorize("carol", scope, nonce);
+    }
+
+    private static MockHttpServletRequestBuilder authorize(String username, String scope, String nonce) {
+        MockHttpServletRequestBuilder request = get("/oauth2/authorize").with(user(username))
                 .queryParam("response_type", "code").queryParam("client_id", CLIENT_ID).queryParam("scope", scope)
                 .queryParam("redirect_uri", REDIRECT).queryParam("state", "s");
         return nonce == null ? request : request.queryParam("nonce", nonce);
@@ -253,6 +391,52 @@ class RfcConformanceTest {
     private static MockHttpServletRequestBuilder tokenRequest(String code) {
         return post("/oauth2/token").param("grant_type", "authorization_code").param("code", code)
                 .param("redirect_uri", REDIRECT).param("code_verifier", VERIFIER);
+    }
+
+    /** 同意画面を出し、そのフォームが持つ state（同意の要求を指す値。認可要求の state とは別）を返す。 */
+    private String consentState(String username) throws Exception {
+        MvcResult page = mvc.perform(withPkce(authorize(username, "openid profile", null))).andReturn();
+        assertThat(page.getResponse().getStatus()).as("同意画面").isEqualTo(200);
+        return hiddenState(page);
+    }
+
+    private static String hiddenState(MvcResult page) throws Exception {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("name=\"state\"\\s+value=\"([^\"]+)\"")
+                .matcher(page.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        assertThat(m.find()).as("同意画面の state").isTrue();
+        return m.group(1);
+    }
+
+    /** 答えていない：200 でなく、本文にトークンや利用者の情報が無い（Accept の無い要求はログイン画面への 302 になる）。 */
+    private static void assertNoData(MvcResult result) throws Exception {
+        assertThat(result.getResponse().getStatus()).isNotEqualTo(200);
+        assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain("\"active\"", "\"sub\"");
+    }
+
+    /** 2つ目のクライアントを登録して {client_id, secret} を返す。 */
+    private String[] otherClient() {
+        String otherId = "other-client-" + UUID.randomUUID();
+        String otherSecret = "other-client-secret-0123456789abcdef";
+        clients.save(RegisteredClient.withId(UUID.randomUUID().toString())
+                .clientId(otherId)
+                .clientSecret(passwordEncoder.encode(otherSecret))
+                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .redirectUri(REDIRECT)
+                .scope(OidcScopes.OPENID)
+                .clientSettings(ClientSettings.builder().requireProofKey(true).build())
+                .build());
+        return new String[] {otherId, otherSecret};
+    }
+
+    private void revoke(String token, RequestPostProcessor clientAuth) throws Exception {
+        assertThat(mvc.perform(post("/oauth2/revoke").with(clientAuth).param("token", token)).andReturn().getResponse().getStatus())
+                .isEqualTo(200);
+    }
+
+    private boolean active(String token) throws Exception {
+        return body(mvc.perform(post("/oauth2/introspect").with(httpBasic(CLIENT_ID, SECRET)).param("token", token)).andReturn())
+                .path("active").asBoolean();
     }
 
     /** JWKS と同じ鍵の集合で検証する（署名・期限）。 */

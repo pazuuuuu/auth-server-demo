@@ -47,7 +47,15 @@ public class SecurityConfig {
             throws Exception {
         OAuth2AuthorizationServerConfiguration.applyDefaultSecurity(http);
         http.getConfigurer(OAuth2AuthorizationServerConfigurer.class)
-            .oidc(Customizer.withDefaults());	// Enable OpenID Connect 1.0
+            // 認可の応答とエラーに iss を付け、メタデータでも示す（RFC 9207・docs/harness.md §7.8）
+            .authorizationEndpoint((endpoint) -> endpoint
+                .authorizationResponseHandler(IssuerAuthorizationResponse.success())
+                .errorResponseHandler(IssuerAuthorizationResponse.failure()))
+            .authorizationServerMetadataEndpoint((metadata) -> metadata
+                .authorizationServerMetadataCustomizer((m) -> m.claim("authorization_response_iss_parameter_supported", true)))
+            .oidc((oidc) -> oidc	// Enable OpenID Connect 1.0
+                .providerConfigurationEndpoint((provider) -> provider
+                    .providerConfigurationCustomizer((m) -> m.claim("authorization_response_iss_parameter_supported", true))));
         http
             // Redirect to the login page when not authenticated from the
             // authorization endpoint
