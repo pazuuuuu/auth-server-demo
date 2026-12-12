@@ -92,7 +92,7 @@ class RfcConformanceTest {
             JsonNode meta = body(mvc.perform(get(path)).andReturn());
             String issuer = meta.path("issuer").asText();
 
-            // 取りに行った URL（MockMvc の既定は http://localhost）と issuer が一致する（Discovery §4.3・RFC 8414 §3.3）
+            // 設定した issuer（テストでは http://localhost）で取りに行ったので一致する（Discovery §4.3・RFC 8414 §3.3）
             assertThat(issuer).as(path).isEqualTo("http://localhost");
             for (String endpoint : List.of("authorization_endpoint", "token_endpoint", "jwks_uri")) {
                 assertThat(meta.path(endpoint).asText()).as("%s %s", path, endpoint).startsWith(issuer + "/");
@@ -104,6 +104,25 @@ class RfcConformanceTest {
         JsonNode oidc = body(mvc.perform(get("/.well-known/openid-configuration")).andReturn());
         assertThat(texts(oidc.path("id_token_signing_alg_values_supported"))).contains("RS256").doesNotContain("none");
         assertThat(texts(oidc.path("subject_types_supported"))).isNotEmpty();
+    }
+
+    @Test
+    void 発行者は設定で固定し要求のHostやスキームでは変わらない() throws Exception {
+        RequestPostProcessor otherHost = (request) -> {
+            request.setScheme("https");
+            request.setServerName("other-name.example");
+            request.setServerPort(443);
+            return request;
+        };
+        for (String path : List.of("/.well-known/openid-configuration", "/.well-known/oauth-authorization-server")) {
+            JsonNode meta = body(mvc.perform(get(path).with(otherHost)).andReturn());
+            assertThat(meta.path("issuer").asText()).as(path).isEqualTo("http://localhost");
+            assertThat(meta.path("token_endpoint").asText()).as(path).startsWith("http://localhost/");
+        }
+        MultiValueMap<String, String> params = redirectParams(mvc.perform(withPkce(authorize("openid", null)).with(otherHost)).andReturn());
+        assertThat(UriUtils.decode(params.getFirst("iss"), StandardCharsets.UTF_8)).isEqualTo("http://localhost");
+        JsonNode tokens = body(mvc.perform(tokenRequest(params.getFirst("code")).with(httpBasic(CLIENT_ID, SECRET)).with(otherHost)).andReturn());
+        assertThat(decoder().decode(tokens.path("id_token").asText()).getIssuer().toString()).isEqualTo("http://localhost");
     }
 
     // --- トークン応答（RFC 6749 §5.1・§5.2） ---

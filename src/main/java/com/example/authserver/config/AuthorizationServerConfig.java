@@ -15,6 +15,8 @@ import java.time.Clock;
 
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.UUID;
 
 import com.example.authserver.data.RotatedRefreshTokenRepository;
@@ -194,9 +196,63 @@ public class AuthorizationServerConfig {
         };
     }
 
+    /**
+     * 発行者（issuer）を設定で固定する。要求のスキーム・Host から決めると、プロキシの背後で http になったり、
+     * ホスト名ごとに iss・メタデータが変わったりする（RFC 9207 §2.4・RFC 8414 §3.3。docs/harness.md §7.9）。
+     * 値は APP_ISSUER、無ければ APP_BASE_URL。どちらも無い・形が違うなら起動しない。
+     */
     @Bean
-    public AuthorizationServerSettings authorizationServerSettings() {
-        return AuthorizationServerSettings.builder().build();
+    public AuthorizationServerSettings authorizationServerSettings(@Value("${app.issuer:}") String issuer,
+            @Value("${app.issuer-allow-http-loopback:false}") boolean allowHttpLoopback) {
+        requireValidIssuer(issuer, allowHttpLoopback);
+        log.info("Issuer: {}", issuer);
+        return AuthorizationServerSettings.builder().issuer(issuer).build();
+    }
+
+    /**
+     * RFC 8414 §2：issuer は https・クエリとフラグメントなし。
+     * 方針：利用者情報・パス（末尾の / を含む）も拒む。パスつきの issuer は、エンドポイントを根元でしか受けないこのサーバでは動かない。
+     * 例外：allowHttpLoopback（dev とテストのプロファイルだけ true）のとき、loopback（localhost・127.0.0.1・[::1]）の http を許す。
+     * 拒むときのメッセージに値は入れない（利用者情報つきの値でパスワードがログに出ないように）。
+     */
+    static void requireValidIssuer(String issuer, boolean allowHttpLoopback) {
+        String problem = issuerProblem(issuer, allowHttpLoopback);
+        if (problem != null) {
+            throw new IllegalStateException("APP_ISSUER (or APP_BASE_URL) is not a valid issuer: " + problem);
+        }
+    }
+
+    private static String issuerProblem(String issuer, boolean allowHttpLoopback) {
+        if (issuer == null || issuer.isBlank()) {
+            return "not set";
+        }
+        URI uri;
+        try {
+            uri = new URI(issuer);
+        } catch (URISyntaxException e) {
+            return "not a valid URL";
+        }
+        if (!uri.isAbsolute() || uri.getHost() == null) {
+            return "not an absolute URL with a host";
+        }
+        if (uri.getRawUserInfo() != null) {
+            return "must not contain user info";
+        }
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            return "must not contain a query or fragment";
+        }
+        if (uri.getRawPath() != null && !uri.getRawPath().isEmpty()) {
+            return "must not contain a path or a trailing slash";
+        }
+        if ("https".equals(uri.getScheme())) {
+            return null;
+        }
+        String host = uri.getHost();
+        boolean loopback = host.equals("localhost") || host.equals("127.0.0.1") || host.equals("[::1]");
+        if (allowHttpLoopback && loopback && "http".equals(uri.getScheme())) {
+            return null;
+        }
+        return allowHttpLoopback ? "must be https (http only for localhost, 127.0.0.1 or [::1])" : "must be https";
     }
 
 }

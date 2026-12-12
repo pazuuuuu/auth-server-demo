@@ -1,6 +1,6 @@
 # ハーネス設計（ガイドとセンサー）
 
-> 版 v0.12（対応表の「未」6件をテストにした・パスキーの利用者がトークンを受け取れない不具合を直した・認可の応答に `iss`＝§7.8）／2026-12-12 ← v0.11（RFC・OpenID Connect への適合の対応表とテスト＝`docs/rfc-conformance.md`・§7.7）／2026-12-12 ← v0.10（段階3：収集ルーチンと週次レポート・`harness-data` を作成）／2026-12-11 ← v0.9（リフレッシュトークンの使い回しを見つけたら失効させる）／2026-10-25 ← v0.8（段階2の「しないこと」のテスト：認可コード＋PKCE・ログイン）／2026-10-25 ← v0.7（フックそのもののテストを追加）／2026-10-25 ← v0.6（計測の規約を追加・`docs/SLO.md` §6 v0.3）／2026-10-17
+> 版 v0.13（発行者＝issuer を環境変数で固定＝§7.9）／2026-12-12 ← v0.12（対応表の「未」6件をテストにした・パスキーの利用者がトークンを受け取れない不具合を直した・認可の応答に `iss`＝§7.8）／2026-12-12 ← v0.11（RFC・OpenID Connect への適合の対応表とテスト＝`docs/rfc-conformance.md`・§7.7）／2026-12-12 ← v0.10（段階3：収集ルーチンと週次レポート・`harness-data` を作成）／2026-12-11 ← v0.9（リフレッシュトークンの使い回しを見つけたら失効させる）／2026-10-25 ← v0.8（段階2の「しないこと」のテスト：認可コード＋PKCE・ログイン）／2026-10-25 ← v0.7（フックそのもののテストを追加）／2026-10-25 ← v0.6（計測の規約を追加・`docs/SLO.md` §6 v0.3）／2026-10-17
 
 ## 0. 目的
 
@@ -299,6 +299,31 @@
 - **`iss`（RFC 9207）**：Spring Authorization Server 1.4 は付けないので、認可エンドポイントの応答の処理（`IssuerAuthorizationResponse`）を差し替えた。中身は Spring の既定の応答と同じ形に `iss` を足しただけで、転送先が確かめられていないエラー（登録の無い `redirect_uri` 等）は既定どおり転送せず 400。クライアントは知らない引数を無視するので、今のクライアントには影響しない
 - **認証なしの機械の要求に 401 を返す**：`Accept` の無い（`*/*`）要求で、認証の要るエンドポイント（userinfo・revoke・introspect）を認証なしに呼ぶと、ログイン画面への 302 になっていた（`SecurityConfig` の `MediaTypeRequestMatcher(TEXT_HTML)` が `*/*` にも当たる）。RFC 7662 §2.3・RFC 7009 §2.2.1・RFC 6750 §3.1 は 401 を求めるので、`*/*` を当てないようにした（v0.12 reviewer Y2 案A）。ブラウザは `text/html` を明示して送るので、ログイン画面への転送は変わらない。テストは `Accept: application/json` と `Accept` なしの両方で 401 を見る
 - わざと破って確かめた：mixin を外す → パスキーの `acr` のテストが allowlist の例外で落ちる。パスキーの判定を外す → パスキーの `acr` が落ちる。`iss` の応答の処理を外す → `iss` のテストが落ちる。エラーの処理で転送先の確認を外す → 既存の「登録の無い redirect_uri へは転送しない」が落ちる。エラーで `state` を付けない → `access_denied` と `invalid_scope` のテストが落ちる。`*/*` を当てない設定を外す → userinfo・revocation・introspection の「Accept なしでも 401」が落ちる。ログイン画面への転送の設定（`defaultAuthenticationEntryPointFor`）を外す → 「未ログインのブラウザはログイン画面へ転送し…」が落ちる（v0.12 reviewer 2周目 Y1）。なお、`setUseEquals(true)` と、無視する種類に `text/html` を足す変異では、ブラウザの Accept でも `/login` への 302 のままで落ちなかった（前者はブラウザの Accept に `text/html` がそのまま入っているため。後者は、どの入口にも当たらない要求が最初に登録した入口＝ログイン画面へ落ちるためと見ているが、確かめていない）。同意・userinfo・revocation・introspection は Spring の振る舞いで、壊せる1行は無い
+
+### 7.9 発行者（issuer）を設定で固定する（v0.13・2026-12-12）
+
+§7.8 の Q2（利用者判断：案A）。これまでは issuer を設定しておらず、`iss`・メタデータ・ID トークンの `iss` が要求のスキームと Host から決まっていた。
+
+| 問い | 案 | 決定 | 理由 |
+|---|---|---|---|
+| 値をどこから取るか | A 新しい `APP_ISSUER`、無ければ `APP_BASE_URL`／B `APP_ISSUER` だけ（無ければ起動しない）／C `APP_BASE_URL` だけ | **A**（実装の判断。戻せる） | ふつうは公開 URL＝issuer なので、今 `APP_BASE_URL` を設定している環境は設定を足さずに動く。分けたいときだけ `APP_ISSUER` を足す。B は今のデプロイが設定を足すまで起動しなくなる。C は分けられない |
+| どこで止めるか | 起動のとき（`requireValidIssuer`） | — | issuer が無い・絶対 URL でない・https でない・クエリ／フラグメントがある（ここまで RFC 8414 §2）、利用者情報・パス（末尾の `/` を含む）がある（**方針**）なら起動しない。間違った issuer で動くと、クライアントは `iss` の比較で全部失敗する。拒むときのメッセージに値は入れない（利用者情報つきの値でパスワードがログに出ないように） |
+| パスつきの issuer | A 拒む／B 許す | **A**（実装の判断。戻せる） | SAS 1.4 はパスつきの issuer ではエンドポイントを issuer のパスの下に示すが、このサーバは根元でしか受けないので動かない。要るときに受け口ごと入れる |
+| http を許す範囲 | A フラグ `app.issuer-allow-http-loopback` が true のときだけ loopback を許す（`dev` とテストの設定ファイルで true、本番の設定ファイルは false と明示）／B どの設定でも loopback を許す／C コードでプロファイルを見て `dev` 以外では無視する | **A**（実装の判断。戻せる） | B だと本番でも `http://localhost` の issuer で起動してしまう（RFC 8414 §2 より緩い例外を本番に持ち込まない）。C はテストが `dev` のプロファイルを使っていないので仕組みが増える。代償：環境変数 `APP_ISSUER_ALLOW_HTTP_LOOPBACK=true` を置けば本番でも有効になる（運用者が明示したときだけ。README に「本番では設定しない」と書いた） |
+
+- 設定：既定 `app.issuer=${APP_ISSUER:${APP_BASE_URL:}}`。`dev` は `http://127.0.0.1:8080`（パスキーの RP ID・デモのクライアントの `redirect_uri` と同じホスト。再設定リンクの既定も同じにし、README の手順も `127.0.0.1` にした）。テストは `http://localhost`（MockMvc の既定の要求と同じ）。http の loopback を許すのは `dev` とテストだけ
+- テスト：`RfcConformanceTest#発行者は設定で固定し要求のHostやスキームでは変わらない`（別の Host・https で来ても、メタデータの `issuer`・エンドポイント・認可の応答の `iss`・ID トークンの `iss` が同じ）、`OidcClientRegistrationTest` の4件（形が違えば起動しない・http の loopback はフラグのあるときだけ・Bean が確かめてから設定する・本番と `dev` の設定ファイルの値）、拒むときのメッセージに値が入らないこと。表（`docs/rfc-conformance.md`）に `issuer-fixed` を足した（行数の下限 `MIN_ROWS` を 32 に上げた。上げ忘れたら `docs/rfc-trace` が止めた）
+- わざと破って確かめた：`AuthorizationServerSettings` に issuer を渡さない → 別の Host のテストが落ちる。（`harness-reviewer` の指摘で直した後）Bean で確かめない／http の loopback のフラグを見ない／拒んだ値をメッセージに入れる／パスを確かめない → どれも `OidcClientRegistrationTest` が落ちる
+- `harness-reviewer`（1周目）：🔴2件（対応表の行が RFC の要件と方針・緩い例外を分けていない・`APP_BASE_URL` の説明が古い）と🟡5件（パスつきの issuer・本番でも http の loopback を許す・拒んだ値をメッセージに入れる・Bean の呼び出しと本番の設定をテストが見ていない・`dev` の `127.0.0.1` と README の `localhost` の食い違い）を直した。🟡1件（パスキーの RP ID・origin が `127.0.0.1` の定数のまま＝前からある）は範囲の外として PR で判断を仰ぐ
+- `harness-reviewer`（2周目）：🔴1件（`APP_BASE_URL` が「`APP_ISSUER` があれば要らない」と読める。再設定リンクのために本番では要る）と🟡2件（http の loopback を許す既定値と scheme の確かめを壊しても落ちない・「`dev` とテストのプロファイルだけ」は実際は設定ファイルの中身で決まる）を直した。本番の設定ファイルに `app.issuer-allow-http-loopback=false` を明示してテストで見る、`ftp://localhost` を不正な値に足した。わざと破って確かめた：本番の設定を true にする／scheme を確かめない → どちらも `OidcClientRegistrationTest` が落ちる
+- 既存の環境への影響：**本番で `APP_ISSUER` も `APP_BASE_URL` も無いと起動しない**。`APP_ISSUER` が無いとき、`APP_BASE_URL` が `http://` のまま（loopback も）・パスや末尾の `/` があっても起動しない。`APP_ISSUER` を設定しても、再設定リンクのために `APP_BASE_URL` は今までどおり要る（無いと `http://localhost:8080`）。issuer の値が今と変わると、今出ているトークン（`iss` が古い値）はクライアントの検証で通らなくなるので、今クライアントが見ている URL と同じ値にする
+- 利用者の判断（PR #16・2026-12-12）：
+
+  | 問い | 案 | 決定 | 理由 |
+  |---|---|---|---|
+  | Q1 パスキーの RP ID・origin を issuer に合わせるか（今は `127.0.0.1` の定数で、本番のホストではパスキーが使えない） | A issuer のホストから作る（別の PR）／B 専用の環境変数を足す／C 今のまま | **A** | ログイン画面と issuer は同じホストにあるので、設定を1つに寄せれば食い違わない。RP ID は登録済みのパスキーが使えるドメインを決めるので戻しにくい＝§7.10 |
+
+- 知っておくこと：エンドポイントの URL（メタデータ）も issuer から作られるので、プロキシの背後で forward-headers を設定しなくても `https` のまま出る。再設定リンク（`APP_BASE_URL`）は今までどおり別に使う
 
 ## 8. 段階3：収集ルーチンと週次レポート（v0.10・2026-12-11）
 

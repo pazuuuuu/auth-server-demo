@@ -1,6 +1,6 @@
 # RFC・OpenID Connect への適合（要件 → 確かめるもの）
 
-v0.2（2026-12-12。未の6件をテストにした＝docs/harness.md §7.8）← v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件（と、RFC より強くしたこのサーバの方針）と、それを**何で確かめているか**の対応表。
+v0.3（2026-12-12。issuer を設定で固定＝docs/harness.md §7.9）← v0.2（2026-12-12。未の6件をテストにした＝docs/harness.md §7.8）← v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件（と、RFC より強くしたこのサーバの方針）と、それを**何で確かめているか**の対応表。
 「RFC に沿っているか」を人の記憶やレビューだけに頼らず、表の行ごとにテストか規約（`docs/harness.md` §3.1）を結び付ける。
 
 - 表の「確かめるもの」に書いたテスト（`クラス名#メソッド名`）と規約のルールID は、`RfcConformanceRulesTest` が実在するかを毎回確かめる（テストの名前を変えた・消したのに表が古いまま、を落とす。ルールID `docs/rfc-trace`）
@@ -44,7 +44,8 @@ v0.2（2026-12-12。未の6件をテストにした＝docs/harness.md §7.8）�
 | `id-token-claims` | OpenID Connect Core 1.0 §2・§3.1.3.7 | ID トークンは署名を検証でき、`iss`（発行者）・`aud`（クライアント）・`sub`・`iat`・`exp` を持つ | テスト | `RfcConformanceTest#IDトークンは署名を検証でき発行者と宛先と期限と認可要求のnonceを持つ` |
 | `id-token-nonce` | OpenID Connect Core 1.0 §3.1.2.1・§3.1.3.7 | 認可要求の `nonce` をそのまま ID トークンに入れる。無ければ入れない | テスト | `RfcConformanceTest#IDトークンは署名を検証でき発行者と宛先と期限と認可要求のnonceを持つ`・`RfcConformanceTest#認可要求にnonceが無ければIDトークンにnonceを入れない` |
 | `id-token-acr` | OpenID Connect Core 1.0 §2 | `acr` は実際に使った認証の方法を表す（パスワード・パスキー） | テスト | `RfcConformanceTest#acrはパスワードでログインしたらパスワードを示す`・`RfcConformanceTest#acrはパスキーでログインしたらパスキーを示す` |
-| `discovery` | OpenID Connect Discovery 1.0 §3・§4.3・RFC 8414 §2・§3 | メタデータの `issuer` が取りに行った URL と一致し、各エンドポイントがその下にあり、出せる応答の種類・PKCE の方法・署名の方式を正しく示す | テスト | `RfcConformanceTest#ディスカバリの発行者と各エンドポイントは同じ発行者の下にありcodeとS256だけを示す` |
+| `discovery` | OpenID Connect Discovery 1.0 §3・§4.3・RFC 8414 §2・§3 | 設定した issuer の URL で取りに行ったとき、メタデータの `issuer` がそれと一致し、各エンドポイントがその下にあり、出せる応答の種類・PKCE の方法・署名の方式を正しく示す | テスト | `RfcConformanceTest#ディスカバリの発行者と各エンドポイントは同じ発行者の下にありcodeとS256だけを示す` |
+| `issuer-fixed` | RFC 8414 §2・§3.3・RFC 9207 §2.4 | RFC 8414 §2：issuer は https で、クエリ・フラグメントなし。RFC 8414 §3.3・RFC 9207 §2.4：クライアントはメタデータの `issuer` と認可の応答の `iss` を単純な文字列比較で照合する。**方針**：issuer は設定で1つに固定し、メタデータ・ID トークン・認可の応答の `iss` を要求の Host・スキームで変えない。利用者情報・パス（末尾の `/` を含む）も拒む。**例外**：`app.issuer-allow-http-loopback=true` のときだけ http の loopback を許す（RFC 8414 §2 より緩い）。`dev` とテストの設定ファイルで有効にし、本番の設定ファイルは `false` と書く（環境変数 `APP_ISSUER_ALLOW_HTTP_LOOPBACK` でも有効にできるが、本番では設定しない） | テスト | `RfcConformanceTest#発行者は設定で固定し要求のHostやスキームでは変わらない`・`OidcClientRegistrationTest#issuerが無いか形が違えば起動しない`・`OidcClientRegistrationTest#http_loopbackのissuerは許すと決めたプロファイルでだけ通る`・`OidcClientRegistrationTest#issuerのBeanは形を確かめてから設定する`・`OidcClientRegistrationTest#本番の設定はAPP_ISSUERかAPP_BASE_URLを使いhttpを許さない` |
 | `jwks-public` | RFC 7517・OpenID Connect Core 1.0 §10.1 | JWKS には公開鍵だけを出し、署名に使う今の鍵の `kid` を載せる | テスト | `JwksEndpointTest#JWKSに今の鍵のkidが載り秘密鍵の成分は出さない`・`SigningKeysTest#署名には今の鍵だけを使い旧鍵は公開鍵としてJWKSに並べる` |
 | `userinfo` | OpenID Connect Core 1.0 §5.3 | userinfo はアクセストークンで認可し（無い・取り消されたトークンには答えない）、`sub` が ID トークンと同じ | テスト | `RfcConformanceTest#userinfoはアクセストークンで答えsubがIDトークンと同じ`・`RfcConformanceTest#userinfoはトークンが無いか取り消されていれば答えない` |
 | `revocation` | RFC 7009 §2.1 | 取り消し要求はクライアントを認証し、そのクライアントのトークンだけを取り消す | テスト | `RfcConformanceTest#取り消しはクライアントを認証しそのクライアントのトークンだけを取り消す` |
