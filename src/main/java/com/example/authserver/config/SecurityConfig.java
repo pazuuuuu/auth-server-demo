@@ -47,14 +47,22 @@ public class SecurityConfig {
             throws Exception {
         OAuth2AuthorizationServerConfiguration.applyDefaultSecurity(http);
         http.getConfigurer(OAuth2AuthorizationServerConfigurer.class)
-            .oidc(Customizer.withDefaults());	// Enable OpenID Connect 1.0
+            // 認可の応答とエラーに iss を付け、メタデータでも示す（RFC 9207・docs/harness.md §7.8）
+            .authorizationEndpoint((endpoint) -> endpoint
+                .authorizationResponseHandler(IssuerAuthorizationResponse.success())
+                .errorResponseHandler(IssuerAuthorizationResponse.failure()))
+            .authorizationServerMetadataEndpoint((metadata) -> metadata
+                .authorizationServerMetadataCustomizer((m) -> m.claim("authorization_response_iss_parameter_supported", true)))
+            .oidc((oidc) -> oidc	// Enable OpenID Connect 1.0
+                .providerConfigurationEndpoint((provider) -> provider
+                    .providerConfigurationCustomizer((m) -> m.claim("authorization_response_iss_parameter_supported", true))));
         http
             // Redirect to the login page when not authenticated from the
             // authorization endpoint
             .exceptionHandling((exceptions) -> exceptions
                 .defaultAuthenticationEntryPointFor(
                     new LoginUrlAuthenticationEntryPoint(SecurityConstants.LOGIN_URL),
-                    new MediaTypeRequestMatcher(MediaType.TEXT_HTML)
+                    htmlOnly()
                 )
             )
             // Accept access tokens for User Info and/or Client Registration
@@ -96,6 +104,16 @@ public class SecurityConfig {
             ); // Enable WebAuthn with explicit RP settings
 
         return http.build();
+    }
+
+    /**
+     * ログイン画面へ転送するのは、text/html を明示した要求（ブラウザ）だけ。Accept なし・{@code *}/{@code *} の要求（機械）には
+     * 401 を返す（RFC 7662 §2.3・RFC 7009 §2.2.1・RFC 6750 §3.1。docs/harness.md §7.8）。
+     */
+    private static MediaTypeRequestMatcher htmlOnly() {
+        MediaTypeRequestMatcher matcher = new MediaTypeRequestMatcher(MediaType.TEXT_HTML);
+        matcher.setIgnoredMediaTypes(java.util.Set.of(MediaType.ALL));
+        return matcher;
     }
 
     /** 登録済みのパスキーは DB に置く（再起動・複数台でも消えない。docs/SLO.md §7）。 */

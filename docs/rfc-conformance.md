@@ -1,6 +1,6 @@
 # RFC・OpenID Connect への適合（要件 → 確かめるもの）
 
-v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件（と、RFC より強くしたこのサーバの方針）と、それを**何で確かめているか**の対応表。
+v0.2（2026-12-12。未の6件をテストにした＝docs/harness.md §7.8）← v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件（と、RFC より強くしたこのサーバの方針）と、それを**何で確かめているか**の対応表。
 「RFC に沿っているか」を人の記憶やレビューだけに頼らず、表の行ごとにテストか規約（`docs/harness.md` §3.1）を結び付ける。
 
 - 表の「確かめるもの」に書いたテスト（`クラス名#メソッド名`）と規約のルールID は、`RfcConformanceRulesTest` が実在するかを毎回確かめる（テストの名前を変えた・消したのに表が古いまま、を落とす。ルールID `docs/rfc-trace`）
@@ -29,8 +29,8 @@ v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件�
 | `no-implicit` | RFC 9700 §2.1.2 | implicit（`response_type=token`）でトークンを出さない | テスト | `AuthorizationCodeFlowTest#implicitのresponse_type_tokenではトークンを出さない`・`oauth/implicit-password-grant` |
 | `auth-state` | RFC 6749 §4.1.2 | 認可コードの応答に、認可要求の `state` をそのまま返す | テスト | `RfcConformanceTest#認可コードの応答には認可要求のstateをそのまま返す` |
 | `auth-error-state` | RFC 6749 §4.1.2.1 | 登録済みの `redirect_uri` へ返すエラーにも `state` を付け、コードは出さない | テスト | `RfcConformanceTest#登録済みのredirect_uriへのエラーはstateを付けて返し認可コードを出さない` |
-| `auth-iss` | RFC 9207 | 認可の応答に `iss` を付けて、発行者の取り違え（mix-up）を防ぐ | 未 | 応答に `iss` は付いていない（2026-12-12 に確かめた）。発行者が1つだけで、クライアントが複数の発行者を使わないうちは影響が小さい。複数の発行者を相手にするクライアントを受けるときに見直す |
-| `consent` | RFC 6749 §10.2 | 同意が要るクライアントでは、利用者の同意なしにコードを出さない | 未 | 同意画面を出すことまでは確かめた（`clickjacking` 行の同意画面のテストの前提）。同意しない・同意の前にコードを出さないことのテストが無い（`docs/harness.md` §7.5 の残り） |
+| `auth-iss` | RFC 9207 §2・§3 | 認可の応答（コードもエラーも）に `iss` を付けて、発行者の取り違え（mix-up）を防ぐ。メタデータに `authorization_response_iss_parameter_supported` を示す | テスト | `RfcConformanceTest#認可の応答とエラーには発行者のissを付けメタデータでも示す` |
+| `consent` | RFC 6749 §10.2・§4.1.2.1 | 同意が要るクライアントでは、利用者の同意なしにコードを出さない。同意しなければ `access_denied` を返す | テスト | `RfcConformanceTest#同意の前には認可コードを出さず同意したら出す`・`RfcConformanceTest#同意しなければ認可コードを出さずaccess_deniedをstateを付けて返す` |
 | `code-once` | RFC 6749 §4.1.2 | 認可コードは一度だけ。二度目が来たら、そのコードで出したトークンも取り消す | テスト | `AuthorizationCodeFlowTest#認可コードは一度しか使えず二度目が来たら出したトークンも無効にする` |
 | `code-expiry` | RFC 6749 §4.1.2 | 認可コードの寿命は短くし（最長10分を推奨）、期限切れでは交換しない | テスト | `AuthorizationCodeFlowTest#期限切れの認可コードでは交換しない`・`RfcConformanceTest#認可コードの寿命は10分以内` |
 | `code-redirect-match` | RFC 6749 §4.1.3 | トークン要求の `redirect_uri` が認可要求と違えば交換しない | テスト | `AuthorizationCodeFlowTest#トークン要求のredirect_uriが認可要求と違えば交換しない` |
@@ -43,12 +43,12 @@ v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件�
 | `refresh-scope` | RFC 6749 §6 | リフレッシュで元の許可より広い scope を出さない | テスト | `AuthorizationCodeFlowTest#リフレッシュで元の許可に無いscopeを求めたら出さない` |
 | `id-token-claims` | OpenID Connect Core 1.0 §2・§3.1.3.7 | ID トークンは署名を検証でき、`iss`（発行者）・`aud`（クライアント）・`sub`・`iat`・`exp` を持つ | テスト | `RfcConformanceTest#IDトークンは署名を検証でき発行者と宛先と期限と認可要求のnonceを持つ` |
 | `id-token-nonce` | OpenID Connect Core 1.0 §3.1.2.1・§3.1.3.7 | 認可要求の `nonce` をそのまま ID トークンに入れる。無ければ入れない | テスト | `RfcConformanceTest#IDトークンは署名を検証でき発行者と宛先と期限と認可要求のnonceを持つ`・`RfcConformanceTest#認可要求にnonceが無ければIDトークンにnonceを入れない` |
-| `id-token-acr` | OpenID Connect Core 1.0 §2 | `acr` は実際に使った認証の方法を表す | 未 | 認証のクラス名で決めていて壊れやすい（`docs/harness.md` §3.2 `review/authn-context`）。テストは無い |
+| `id-token-acr` | OpenID Connect Core 1.0 §2 | `acr` は実際に使った認証の方法を表す（パスワード・パスキー） | テスト | `RfcConformanceTest#acrはパスワードでログインしたらパスワードを示す`・`RfcConformanceTest#acrはパスキーでログインしたらパスキーを示す` |
 | `discovery` | OpenID Connect Discovery 1.0 §3・§4.3・RFC 8414 §2・§3 | メタデータの `issuer` が取りに行った URL と一致し、各エンドポイントがその下にあり、出せる応答の種類・PKCE の方法・署名の方式を正しく示す | テスト | `RfcConformanceTest#ディスカバリの発行者と各エンドポイントは同じ発行者の下にありcodeとS256だけを示す` |
 | `jwks-public` | RFC 7517・OpenID Connect Core 1.0 §10.1 | JWKS には公開鍵だけを出し、署名に使う今の鍵の `kid` を載せる | テスト | `JwksEndpointTest#JWKSに今の鍵のkidが載り秘密鍵の成分は出さない`・`SigningKeysTest#署名には今の鍵だけを使い旧鍵は公開鍵としてJWKSに並べる` |
-| `userinfo` | OpenID Connect Core 1.0 §5.3 | userinfo はアクセストークンで認可し、`sub` が ID トークンと同じ | 未 | userinfo のテストが無い。自分のアプリに提供するときに足す |
-| `revocation` | RFC 7009 | 取り消し要求はクライアントを認証し、そのクライアントのトークンだけを取り消す | 未 | revocation のテストが無い（introspection は他のテストの確かめに使っているだけ） |
-| `introspection-auth` | RFC 7662 §2.1・§4 | introspection は認証した呼び出し元にだけ答える | 未 | 認証なしの introspection を拒むテストが無い |
+| `userinfo` | OpenID Connect Core 1.0 §5.3 | userinfo はアクセストークンで認可し（無い・取り消されたトークンには答えない）、`sub` が ID トークンと同じ | テスト | `RfcConformanceTest#userinfoはアクセストークンで答えsubがIDトークンと同じ`・`RfcConformanceTest#userinfoはトークンが無いか取り消されていれば答えない` |
+| `revocation` | RFC 7009 §2.1 | 取り消し要求はクライアントを認証し、そのクライアントのトークンだけを取り消す | テスト | `RfcConformanceTest#取り消しはクライアントを認証しそのクライアントのトークンだけを取り消す` |
+| `introspection-auth` | RFC 7662 §2.1・§4 | introspection は認証した呼び出し元にだけ答える | テスト | `RfcConformanceTest#introspectionは認証の無い呼び出し元には答えない` |
 | `clickjacking` | RFC 6749 §10.13 | ログイン・同意の画面を他のサイトの枠に入れさせない（`X-Frame-Options` 等） | テスト | `RfcConformanceTest#ログイン画面は他のサイトの枠に入れさせない`・`RfcConformanceTest#同意画面は他のサイトの枠に入れさせない`・`web/frame-options-disable` |
 | `par` | RFC 9126 | 認可要求のパラメータを先にサーバへ送る（PAR） | 対象外 | 使っていない（必須ではない）。高い保証が要るクライアントを受けるときに見直す |
 | `dpop` | RFC 9449 | アクセストークンを送り手の鍵に結び付ける（DPoP） | 対象外 | 使っていない（Bearer のまま。寿命が短いことで受ける＝`docs/harness.md` §7.5 の判断3） |

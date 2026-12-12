@@ -4,6 +4,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.security.jackson2.SecurityJackson2Modules;
+import org.springframework.security.oauth2.server.authorization.jackson2.OAuth2AuthorizationServerJackson2Module;
+import org.springframework.security.web.webauthn.authentication.WebAuthnAuthentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 
@@ -108,9 +112,30 @@ public class AuthorizationServerConfig {
     public OAuth2AuthorizationService authorizationService(JdbcTemplate jdbcTemplate,
             RegisteredClientRepository registeredClientRepository, RotatedRefreshTokenRepository rotatedRefreshTokens,
             PlatformTransactionManager transactionManager) {
+        JdbcOAuth2AuthorizationService jdbcStore = new JdbcOAuth2AuthorizationService(jdbcTemplate, registeredClientRepository);
+        // 既定の ObjectMapper に、パスキーの認証を読み書きする mixin を足す（WebAuthnJacksonModule）
+        ObjectMapper objectMapper = authorizationObjectMapper();
+        JdbcOAuth2AuthorizationService.OAuth2AuthorizationRowMapper rowMapper =
+                new JdbcOAuth2AuthorizationService.OAuth2AuthorizationRowMapper(registeredClientRepository);
+        rowMapper.setObjectMapper(objectMapper);
+        JdbcOAuth2AuthorizationService.OAuth2AuthorizationParametersMapper parametersMapper =
+                new JdbcOAuth2AuthorizationService.OAuth2AuthorizationParametersMapper();
+        parametersMapper.setObjectMapper(objectMapper);
+        jdbcStore.setAuthorizationRowMapper(rowMapper);
+        jdbcStore.setAuthorizationParametersMapper(parametersMapper);
         return new RefreshTokenReuseDetectingAuthorizationService(
-                new JdbcOAuth2AuthorizationService(jdbcTemplate, registeredClientRepository), rotatedRefreshTokens,
+                jdbcStore, rotatedRefreshTokens,
                 jdbcTemplate, new TransactionTemplate(transactionManager), Clock.systemUTC());
+    }
+
+    /** 認可の保存（attributes 等の JSON）に使う ObjectMapper。Spring の既定に WebAuthnJacksonModule を足したもの。 */
+    static ObjectMapper authorizationObjectMapper() {
+        ObjectMapper objectMapper = new ObjectMapper();
+        ClassLoader classLoader = JdbcOAuth2AuthorizationService.class.getClassLoader();
+        objectMapper.registerModules(SecurityJackson2Modules.getModules(classLoader));
+        objectMapper.registerModule(new OAuth2AuthorizationServerJackson2Module());
+        objectMapper.registerModule(new WebAuthnJacksonModule());
+        return objectMapper;
     }
 
     @Bean
@@ -158,7 +183,7 @@ public class AuthorizationServerConfig {
     public OAuth2TokenCustomizer<JwtEncodingContext> tokenCustomizer() {
         return (context) -> {
             if (OidcParameterNames.ID_TOKEN.equals(context.getTokenType().getValue())) {
-                if (context.getPrincipal().getClass().getName().contains("WebAuthn")) {
+                if (context.getPrincipal() instanceof WebAuthnAuthentication) {
                     log.debug("ACR: passkey");
                     context.getClaims().claim("acr", SecurityConstants.ACR_PASSKEY);
                 } else if (context.getPrincipal() instanceof UsernamePasswordAuthenticationToken) {
