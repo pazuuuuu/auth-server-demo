@@ -281,6 +281,25 @@ class RfcConformanceTest {
         assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain("\"sub\"");
     }
 
+    @Test
+    void 未ログインのブラウザはログイン画面へ転送し機械の要求には401を返す() throws Exception {
+        // ブラウザと同じ Accept（*/* を含む）ならログイン画面へ
+        MvcResult browser = mvc.perform(anonymousAuthorize()
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")).andReturn();
+        assertThat(browser.getResponse().getStatus()).isEqualTo(302);
+        assertThat(browser.getResponse().getHeader("Location")).endsWith(SecurityConstants.LOGIN_URL);
+
+        // Accept なし（機械）は 401（ログイン画面へ転送しない）
+        assertThat(mvc.perform(anonymousAuthorize()).andReturn().getResponse().getStatus()).isEqualTo(401);
+    }
+
+    /** ログインしていない認可要求（要求ごとに作る。ビルダーを使い回すとパラメータが重なる）。 */
+    private static MockHttpServletRequestBuilder anonymousAuthorize() throws Exception {
+        return withPkce(get("/oauth2/authorize")
+                .queryParam("response_type", "code").queryParam("client_id", CLIENT_ID).queryParam("scope", "openid")
+                .queryParam("redirect_uri", REDIRECT).queryParam("state", "s"));
+    }
+
     // --- 取り消し（RFC 7009） ---
 
     @Test
