@@ -1,6 +1,6 @@
 # ハーネス設計（ガイドとセンサー）
 
-> 版 v0.13（発行者＝issuer を環境変数で固定＝§7.9）／2026-12-12 ← v0.12（対応表の「未」6件をテストにした・パスキーの利用者がトークンを受け取れない不具合を直した・認可の応答に `iss`＝§7.8）／2026-12-12 ← v0.11（RFC・OpenID Connect への適合の対応表とテスト＝`docs/rfc-conformance.md`・§7.7）／2026-12-12 ← v0.10（段階3：収集ルーチンと週次レポート・`harness-data` を作成）／2026-12-11 ← v0.9（リフレッシュトークンの使い回しを見つけたら失効させる）／2026-10-25 ← v0.8（段階2の「しないこと」のテスト：認可コード＋PKCE・ログイン）／2026-10-25 ← v0.7（フックそのもののテストを追加）／2026-10-25 ← v0.6（計測の規約を追加・`docs/SLO.md` §6 v0.3）／2026-10-17
+> 版 v0.14（パスキーの RP ID・origin を issuer から作る＝§7.10）／2026-12-12 ← v0.13（発行者＝issuer を環境変数で固定＝§7.9）／2026-12-12 ← v0.12（対応表の「未」6件をテストにした・パスキーの利用者がトークンを受け取れない不具合を直した・認可の応答に `iss`＝§7.8）／2026-12-12 ← v0.11（RFC・OpenID Connect への適合の対応表とテスト＝`docs/rfc-conformance.md`・§7.7）／2026-12-12 ← v0.10（段階3：収集ルーチンと週次レポート・`harness-data` を作成）／2026-12-11 ← v0.9（リフレッシュトークンの使い回しを見つけたら失効させる）／2026-10-25 ← v0.8（段階2の「しないこと」のテスト：認可コード＋PKCE・ログイン）／2026-10-25 ← v0.7（フックそのもののテストを追加）／2026-10-25 ← v0.6（計測の規約を追加・`docs/SLO.md` §6 v0.3）／2026-10-17
 
 ## 0. 目的
 
@@ -311,7 +311,7 @@
 | パスつきの issuer | A 拒む／B 許す | **A**（実装の判断。戻せる） | SAS 1.4 はパスつきの issuer ではエンドポイントを issuer のパスの下に示すが、このサーバは根元でしか受けないので動かない。要るときに受け口ごと入れる |
 | http を許す範囲 | A フラグ `app.issuer-allow-http-loopback` が true のときだけ loopback を許す（`dev` とテストの設定ファイルで true、本番の設定ファイルは false と明示）／B どの設定でも loopback を許す／C コードでプロファイルを見て `dev` 以外では無視する | **A**（実装の判断。戻せる） | B だと本番でも `http://localhost` の issuer で起動してしまう（RFC 8414 §2 より緩い例外を本番に持ち込まない）。C はテストが `dev` のプロファイルを使っていないので仕組みが増える。代償：環境変数 `APP_ISSUER_ALLOW_HTTP_LOOPBACK=true` を置けば本番でも有効になる（運用者が明示したときだけ。README に「本番では設定しない」と書いた） |
 
-- 設定：既定 `app.issuer=${APP_ISSUER:${APP_BASE_URL:}}`。`dev` は `http://127.0.0.1:8080`（パスキーの RP ID・デモのクライアントの `redirect_uri` と同じホスト。再設定リンクの既定も同じにし、README の手順も `127.0.0.1` にした）。テストは `http://localhost`（MockMvc の既定の要求と同じ）。http の loopback を許すのは `dev` とテストだけ
+- 設定：既定 `app.issuer=${APP_ISSUER:${APP_BASE_URL:}}`。`dev` は `http://127.0.0.1:8080`（§7.10 で `http://localhost:8080` に変えた。パスキーの RP ID・デモのクライアントの `redirect_uri` と同じホスト。再設定リンクの既定も同じにし、README の手順も `127.0.0.1` にした）。テストは `http://localhost`（MockMvc の既定の要求と同じ）。http の loopback を許すのは `dev` とテストだけ
 - テスト：`RfcConformanceTest#発行者は設定で固定し要求のHostやスキームでは変わらない`（別の Host・https で来ても、メタデータの `issuer`・エンドポイント・認可の応答の `iss`・ID トークンの `iss` が同じ）、`OidcClientRegistrationTest` の4件（形が違えば起動しない・http の loopback はフラグのあるときだけ・Bean が確かめてから設定する・本番と `dev` の設定ファイルの値）、拒むときのメッセージに値が入らないこと。表（`docs/rfc-conformance.md`）に `issuer-fixed` を足した（行数の下限 `MIN_ROWS` を 32 に上げた。上げ忘れたら `docs/rfc-trace` が止めた）
 - わざと破って確かめた：`AuthorizationServerSettings` に issuer を渡さない → 別の Host のテストが落ちる。（`harness-reviewer` の指摘で直した後）Bean で確かめない／http の loopback のフラグを見ない／拒んだ値をメッセージに入れる／パスを確かめない → どれも `OidcClientRegistrationTest` が落ちる
 - `harness-reviewer`（1周目）：🔴2件（対応表の行が RFC の要件と方針・緩い例外を分けていない・`APP_BASE_URL` の説明が古い）と🟡5件（パスつきの issuer・本番でも http の loopback を許す・拒んだ値をメッセージに入れる・Bean の呼び出しと本番の設定をテストが見ていない・`dev` の `127.0.0.1` と README の `localhost` の食い違い）を直した。🟡1件（パスキーの RP ID・origin が `127.0.0.1` の定数のまま＝前からある）は範囲の外として PR で判断を仰ぐ
@@ -324,6 +324,23 @@
   | Q1 パスキーの RP ID・origin を issuer に合わせるか（今は `127.0.0.1` の定数で、本番のホストではパスキーが使えない） | A issuer のホストから作る（別の PR）／B 専用の環境変数を足す／C 今のまま | **A** | ログイン画面と issuer は同じホストにあるので、設定を1つに寄せれば食い違わない。RP ID は登録済みのパスキーが使えるドメインを決めるので戻しにくい＝§7.10 |
 
 - 知っておくこと：エンドポイントの URL（メタデータ）も issuer から作られるので、プロキシの背後で forward-headers を設定しなくても `https` のまま出る。再設定リンク（`APP_BASE_URL`）は今までどおり別に使う
+
+### 7.10 パスキーの RP ID・origin を issuer から作る（v0.14・2026-12-12）
+
+§7.9 の Q1（利用者判断：案A）。これまでは `SecurityConstants` の定数（RP ID `127.0.0.1`・origin `http://127.0.0.1:8080`）で、本番のホストではパスキーが使えなかった。
+
+| 問い | 案 | 決定 | 理由 |
+|---|---|---|---|
+| どう作るか | `WebAuthnRelyingParty.fromIssuer`：RP ID＝issuer のホスト（ポートなし。IPv6 は角括弧を外す）、origin＝issuer のスキーム・ホスト・ポート（既定のポート 443・80 は書かない＝ブラウザが送る origin の形） | — | issuer は起動のときにパスなしと確かめ済み（§7.9）なので、origin は issuer そのものになる。値の元は確かめ済みの `AuthorizationServerSettings` から取る（設定を2度読まない） |
+| `dev` の issuer（§7.9 で `http://127.0.0.1:8080` にした） | A `http://localhost:8080` にする／B `127.0.0.1` のままにし、IP アドレスでは動かないと書く | **A**（実装の判断。`dev` だけで戻せる） | WebAuthn の RP ID はドメイン名だけで、IP アドレスは使えない。Chromium（Playwright・仮想の認証器）で確かめた：`http://127.0.0.1` の画面から RP ID `127.0.0.1` で作ると `SecurityError: This is an invalid domain`、`http://localhost` から `localhost` なら作れる。つまり **`dev` のパスキーは前から Chrome で動いていなかった**。デモのクライアントの `redirect_uri` は `127.0.0.1` のまま（RFC 8252 §8.3 は redirect_uri に `localhost` でなく loopback の IP を勧める。issuer のホストとは別） |
+| issuer のホストが IP アドレスのとき | A 起動のときに警告のログを出す／B 起動しない | **A**（実装の判断。戻せる） | issuer としては正しい（OIDC は動く）ので、パスキーのためだけに止めない |
+| 大文字のスキーム・ホスト | A 起動しない（`requireValidIssuer`）／B パスキーの側で小文字にする | **A**（実装の判断。戻せる） | ブラウザが送る origin と RP ID は小文字。B だと `iss` は大文字のままで食い違いが残る |
+
+- テスト：`WebAuthnRelyingPartyTest`（作り方の6例・IP アドレスの見分け・ログインと登録のオプションの RP ID が設定した issuer のホスト＝テストでは `localhost`・`SecurityConfig` が作ったものを渡していること＝字面）、`WebAuthnRelyingPartyIssuerTest`（issuer を `https://auth.example.test` にすると RP ID がそれになる＝定数の `localhost` に戻すと落ちる）、`OidcClientRegistrationTest` に大文字の issuer
+- わざと破って確かめた：RP ID に定数を渡す／既定のポートを origin に残す／IPv6 の角括弧を外さない → どれも `WebAuthnRelyingPartyTest` が落ちる。（`harness-reviewer` の指摘で直した後）RP ID を定数の `localhost` に戻す／origin に RP ID を渡す／IPv6 を IP アドレスと見ない／大文字を確かめない → どれも落ちる
+- `harness-reviewer`（1周目）：🔴1件（`.env.example` にパスキーのことが無い）と🟡3件（IP アドレスの RP ID・`localhost` の定数に戻しても origin の渡し方を壊しても落ちない・大文字のホスト）を直した。IP アドレスの件は、指摘を受けて Chromium で確かめてから直した。2周目：🔴0件・🟡3件（判断の表が空行で切れていた・`.env.example` に小文字の条件が無い・対応表の版の行）を直した
+- 見張っていないこと：origin がフィルタで本当に比べられるかは、振る舞いでは確かめていない（署名つきの attestation が要る）。作り方は単体のテスト、渡し方は字面のテストで見ている
+- 既存の環境への影響：`dev` は `http://localhost:8080` で開く（README の手順も戻した）。`dev` で `127.0.0.1` に登録したパスキーは、もともと Chrome では作れなかった。本番は今までパスキーが使えなかったので、引き継ぐものは無い。**issuer のホストを後から変えると、登録済みのパスキーは使えなくなる**（RP ID が変わるため。README に書いた）
 
 ## 8. 段階3：収集ルーチンと週次レポート（v0.10・2026-12-11）
 

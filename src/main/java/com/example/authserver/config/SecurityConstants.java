@@ -24,8 +24,6 @@ public final class SecurityConstants {
     public static final String IMAGES_Resources = "/images/**";
 
     public static final String RP_NAME = "Auth Server";
-    public static final String RP_ID = "127.0.0.1";
-    public static final String ALLOWED_ORIGIN = "http://127.0.0.1:8080";
 
     // ACR Values
     public static final String ACR_PASSWORD = "urn:oasis:names:tc:SAML:2.0:ac:classes:Password";

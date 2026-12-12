@@ -5,7 +5,10 @@ import com.example.authserver.data.JdbcUserCredentialRepository;
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
 import org.springframework.boot.actuate.health.HealthEndpoint;
 import org.springframework.boot.actuate.metrics.export.prometheus.PrometheusScrapeEndpoint;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
+import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
@@ -25,6 +28,8 @@ import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
     /**
      * 管理用ポート（management.server.port・既定 8081）の health と prometheus だけを認証なしで通す（docs/SLO.md §6）。
@@ -74,8 +79,14 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
-    public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http)
-            throws Exception {
+    public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http,
+            AuthorizationServerSettings authorizationServerSettings) throws Exception {
+        // パスキーの RP ID・origin は issuer から作る（docs/harness.md §7.10）
+        WebAuthnRelyingParty relyingParty = WebAuthnRelyingParty.fromIssuer(authorizationServerSettings.getIssuer());
+        if (relyingParty.idIsIpAddress()) {
+            // issuer としては正しいので起動は止めない。パスキーだけが使えない
+            log.warn("Passkeys will not work: the issuer host is an IP address, which browsers reject as a WebAuthn RP ID. Use a domain name such as localhost");
+        }
         http
             .authorizeHttpRequests((authorize) -> authorize
                 .requestMatchers(
@@ -99,9 +110,9 @@ public class SecurityConfig {
             )
             .webAuthn(webAuthn -> webAuthn
                 .rpName(SecurityConstants.RP_NAME)
-                .rpId(SecurityConstants.RP_ID)
-                .allowedOrigins(SecurityConstants.ALLOWED_ORIGIN)
-            ); // Enable WebAuthn with explicit RP settings
+                .rpId(relyingParty.id())
+                .allowedOrigins(relyingParty.origin())
+            );
 
         return http.build();
     }
