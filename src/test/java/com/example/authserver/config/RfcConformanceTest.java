@@ -92,7 +92,7 @@ class RfcConformanceTest {
             JsonNode meta = body(mvc.perform(get(path)).andReturn());
             String issuer = meta.path("issuer").asText();
 
-            // 取りに行った URL（MockMvc の既定は http://localhost）と issuer が一致する（Discovery §4.3・RFC 8414 §3.3）
+            // 設定した issuer（テストでは http://localhost）で取りに行ったので一致する（Discovery §4.3・RFC 8414 §3.3）
             assertThat(issuer).as(path).isEqualTo("http://localhost");
             for (String endpoint : List.of("authorization_endpoint", "token_endpoint", "jwks_uri")) {
                 assertThat(meta.path(endpoint).asText()).as("%s %s", path, endpoint).startsWith(issuer + "/");

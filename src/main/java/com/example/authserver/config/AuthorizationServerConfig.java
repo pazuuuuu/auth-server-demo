@@ -202,31 +202,57 @@ public class AuthorizationServerConfig {
      * 値は APP_ISSUER、無ければ APP_BASE_URL。どちらも無い・形が違うなら起動しない。
      */
     @Bean
-    public AuthorizationServerSettings authorizationServerSettings(@Value("${app.issuer:}") String issuer) {
-        requireValidIssuer(issuer);
+    public AuthorizationServerSettings authorizationServerSettings(@Value("${app.issuer:}") String issuer,
+            @Value("${app.issuer-allow-http-loopback:false}") boolean allowHttpLoopback) {
+        requireValidIssuer(issuer, allowHttpLoopback);
         log.info("Issuer: {}", issuer);
         return AuthorizationServerSettings.builder().issuer(issuer).build();
     }
 
     /**
-     * issuer は絶対 URL・クエリとフラグメントなし・末尾の / なし（RFC 8414 §2）。https でなければならない。
-     * http は loopback（localhost・127.0.0.1・[::1]）だけ許す（開発とテスト）。
+     * RFC 8414 §2：issuer は https・クエリとフラグメントなし。
+     * 方針：利用者情報・パス（末尾の / を含む）も拒む。パスつきの issuer は、エンドポイントを根元でしか受けないこのサーバでは動かない。
+     * 例外：allowHttpLoopback（dev とテストのプロファイルだけ true）のとき、loopback（localhost・127.0.0.1・[::1]）の http を許す。
+     * 拒むときのメッセージに値は入れない（利用者情報つきの値でパスワードがログに出ないように）。
      */
-    static void requireValidIssuer(String issuer) {
+    static void requireValidIssuer(String issuer, boolean allowHttpLoopback) {
+        String problem = issuerProblem(issuer, allowHttpLoopback);
+        if (problem != null) {
+            throw new IllegalStateException("APP_ISSUER (or APP_BASE_URL) is not a valid issuer: " + problem);
+        }
+    }
+
+    private static String issuerProblem(String issuer, boolean allowHttpLoopback) {
+        if (issuer == null || issuer.isBlank()) {
+            return "not set";
+        }
         URI uri;
         try {
-            uri = issuer == null || issuer.isBlank() ? null : new URI(issuer);
+            uri = new URI(issuer);
         } catch (URISyntaxException e) {
-            uri = null;
+            return "not a valid URL";
         }
-        boolean loopback = uri != null && uri.getHost() != null
-                && (uri.getHost().equals("localhost") || uri.getHost().equals("127.0.0.1") || uri.getHost().equals("[::1]"));
-        if (uri == null || !uri.isAbsolute() || uri.getHost() == null || uri.getQuery() != null || uri.getFragment() != null
-                || uri.getUserInfo() != null || issuer.endsWith("/")
-                || !("https".equals(uri.getScheme()) || ("http".equals(uri.getScheme()) && loopback))) {
-            throw new IllegalStateException("APP_ISSUER (or APP_BASE_URL) must be the public https URL of this server "
-                    + "without query, fragment or trailing slash (http is allowed only for localhost): " + issuer);
+        if (!uri.isAbsolute() || uri.getHost() == null) {
+            return "not an absolute URL with a host";
         }
+        if (uri.getRawUserInfo() != null) {
+            return "must not contain user info";
+        }
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            return "must not contain a query or fragment";
+        }
+        if (uri.getRawPath() != null && !uri.getRawPath().isEmpty()) {
+            return "must not contain a path or a trailing slash";
+        }
+        if ("https".equals(uri.getScheme())) {
+            return null;
+        }
+        String host = uri.getHost();
+        boolean loopback = host.equals("localhost") || host.equals("127.0.0.1") || host.equals("[::1]");
+        if (allowHttpLoopback && loopback && "http".equals(uri.getScheme())) {
+            return null;
+        }
+        return allowHttpLoopback ? "must be https (http only for localhost, 127.0.0.1 or [::1])" : "must be https";
     }
 
 }

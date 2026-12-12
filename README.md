@@ -44,8 +44,8 @@ This project demonstrates a production-ready OIDC provider implementation with a
    | `JWT_SIGNING_KEY` | yes (outside `dev`) | RSA private key (PKCS#8 PEM, 2048 bits or more) that signs ID and access tokens, e.g. `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`. The app refuses to start without it; the `dev` profile falls back to a per-process key |
    | `JWT_PREVIOUS_PUBLIC_KEYS` | during key rotation | public key(s) (PEM) of the previous signing key, published in the JWKS so tokens it signed stay verifiable |
    | `MANAGEMENT_PORT` | no | port for `/actuator/prometheus` and `/actuator/health` (default `8081`). Keep it private: expose it only to Prometheus, never through the public load balancer |
-   | `APP_BASE_URL` | in production | public base URL used in password reset links (defaults to `http://localhost:8080`) |
-   | `APP_ISSUER` | no | issuer URL (`iss` of tokens, metadata and authorization responses). Defaults to `APP_BASE_URL`; startup fails if neither is set, or if it is not https (http only for localhost) |
+   | `APP_BASE_URL` | yes (outside `dev`, unless `APP_ISSUER` is set) | public https base URL used in password reset links and, unless `APP_ISSUER` is set, as the issuer. No trailing slash |
+   | `APP_ISSUER` | no | issuer URL (`iss` of tokens, metadata and authorization responses). Defaults to `APP_BASE_URL` (`dev`: `http://127.0.0.1:8080`). Startup fails if neither is set, or if it is not https, or has a path, a trailing slash, a query or a fragment. Only the `dev` profile (and tests) allow http, and only for `localhost`, `127.0.0.1` or `[::1]`. Clients compare it exactly, so keep the URL they already use |
    | `SPRING_PROFILES_ACTIVE=dev` | development only | DEBUG logs, the demo user, and reset links written to the log |
    | `DEMO_USER_PASSWORD` | development only | password of the demo user `user` (dev profile) |
 
@@ -53,11 +53,11 @@ This project demonstrates a production-ready OIDC provider implementation with a
    ```bash
    ./mvnw spring-boot:run
    ```
-   The server will start at `http://localhost:8080`.
+   The server will start at `http://127.0.0.1:8080` (use `127.0.0.1`, not `localhost`: in `dev` it is the issuer and the passkey RP ID).
 
 4. **Verify Installation**
-   - **Discovery Endpoint**: [http://localhost:8080/.well-known/openid-configuration](http://localhost:8080/.well-known/openid-configuration)
-   - **Login Page**: [http://localhost:8080/login](http://localhost:8080/login)
+   - **Discovery Endpoint**: [http://127.0.0.1:8080/.well-known/openid-configuration](http://127.0.0.1:8080/.well-known/openid-configuration)
+   - **Login Page**: [http://127.0.0.1:8080/login](http://127.0.0.1:8080/login)
 
 ## Testing
 
@@ -70,7 +70,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the same command on every pull 
 
 ### OIDC Flow
 You can use [OIDC Debugger](https://oidcdebugger.com/) to test the authentication flow:
-- **Authorize URI**: `http://localhost:8080/oauth2/authorize`
+- **Authorize URI**: `http://127.0.0.1:8080/oauth2/authorize`
 - **Client ID**: `oidc-client`
 - **Scope**: `openid profile mobile_access` (Add `mobile_access` to test long-lived tokens)
 - **PKCE**: `S256` (required — the client is registered with `requireProofKey(true)`)

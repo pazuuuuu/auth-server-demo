@@ -12,6 +12,12 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -81,14 +87,51 @@ class OidcClientRegistrationTest {
     @Test
     void issuerが無いか形が違えば起動しない() {
         for (String bad : new String[] {null, "", "  ", "auth.example.com", "/issuer", "http://auth.example.com",
-                "https://auth.example.com/", "https://auth.example.com?x=1", "https://auth.example.com#f",
-                "https://user@auth.example.com", "ftp://auth.example.com", "http://127.0.0.1.evil.example"}) {
-            assertThatThrownBy(() -> AuthorizationServerConfig.requireValidIssuer(bad))
+                "https://auth.example.com/", "https://auth.example.com/tenant", "https://auth.example.com?x=1",
+                "https://auth.example.com#f", "https://user@auth.example.com", "ftp://auth.example.com",
+                "http://127.0.0.1.evil.example", "http://localhost.evil.example"}) {
+            assertThatThrownBy(() -> AuthorizationServerConfig.requireValidIssuer(bad, true))
                     .as("issuer: %s", bad).isInstanceOf(IllegalStateException.class);
         }
-        for (String ok : new String[] {"https://auth.example.com", "https://auth.example.com/tenant", "https://auth.example.com:8443",
+        for (String ok : new String[] {"https://auth.example.com", "https://auth.example.com:8443",
                 "http://localhost", "http://127.0.0.1:8080", "http://[::1]:8080"}) {
-            AuthorizationServerConfig.requireValidIssuer(ok);
+            AuthorizationServerConfig.requireValidIssuer(ok, true);
         }
+    }
+
+    @Test
+    void http_loopbackのissuerは許すと決めたプロファイルでだけ通る() {
+        for (String loopback : new String[] {"http://localhost", "http://127.0.0.1:8080", "http://[::1]:8080"}) {
+            assertThatThrownBy(() -> AuthorizationServerConfig.requireValidIssuer(loopback, false))
+                    .as("issuer: %s", loopback).isInstanceOf(IllegalStateException.class);
+        }
+        AuthorizationServerConfig.requireValidIssuer("https://auth.example.com", false);
+    }
+
+    @Test
+    void issuerを拒むときのメッセージに値を入れない() {
+        assertThatThrownBy(() -> AuthorizationServerConfig.requireValidIssuer("https://user:s3cret-pass@auth.example.com", false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageNotContaining("s3cret-pass").hasMessageNotContaining("auth.example.com");
+    }
+
+    @Test
+    void issuerのBeanは形を確かめてから設定する() {
+        AuthorizationServerConfig config = new AuthorizationServerConfig();
+        assertThatThrownBy(() -> config.authorizationServerSettings("http://auth.example.com", true))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> config.authorizationServerSettings("http://localhost", false))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(config.authorizationServerSettings("https://auth.example.com", false).getIssuer())
+                .isEqualTo("https://auth.example.com");
+    }
+
+    @Test
+    void 本番の設定はAPP_ISSUERかAPP_BASE_URLを使いhttpを許さない() throws IOException {
+        List<String> main = Files.readAllLines(Path.of("src/main/resources/application.properties"), StandardCharsets.UTF_8);
+        assertThat(main).contains("app.issuer=${APP_ISSUER:${APP_BASE_URL:}}")
+                .noneMatch(line -> line.startsWith("app.issuer-allow-http-loopback"));
+        List<String> dev = Files.readAllLines(Path.of("src/main/resources/application-dev.properties"), StandardCharsets.UTF_8);
+        assertThat(dev).contains("app.issuer=${APP_ISSUER:http://127.0.0.1:8080}", "app.issuer-allow-http-loopback=true");
     }
 }
