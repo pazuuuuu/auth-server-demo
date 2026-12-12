@@ -1,0 +1,53 @@
+# RFC・OpenID Connect への適合（要件 → 確かめるもの）
+
+v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件と、それを**何で確かめているか**の対応表。
+「RFC に沿っているか」を人の記憶やレビューだけに頼らず、表の行ごとにテストか規約（`docs/harness.md` §3.1）を結び付ける。
+
+- 表の「確かめるもの」に書いたテスト（`クラス名#メソッド名`）と規約のルールID は、`RfcConformanceDocTest` が実在するかを毎回確かめる（テストの名前を変えた・消したのに表が古いまま、を落とす。ルールID `docs/rfc-trace`）
+- 要件を足す・扱いを変えるときは、この表に行を足す（消さずに「扱い」を変える）。エンドポイント・トークン・クライアントの設定を変える差分では、`harness-reviewer` が観点 `review/rfc-conformance` で表との食い違いを見る（`docs/harness.md` §3.2）
+- 要件の言い回しは要約。正確な文言は各 RFC を見る
+
+## 扱い
+
+| 扱い | 意味 | 「確かめるもの」に書くこと |
+|---|---|---|
+| `テスト` | エンドポイントへの要求などの振る舞いで確かめている | テスト（1つ以上）。規約も並べてよい |
+| `規約` | 字面のチェック（§3.1）だけで確かめている | ルールID（1つ以上） |
+| `未` | 守っているかを確かめていない・守っていない | なぜ未か・次に何をするか（文で） |
+| `対象外` | このサーバでは使わない機能の要件 | なぜ対象外か（文で） |
+
+## 対応表
+
+| ID | 出典 | 要件 | 扱い | 確かめるもの |
+|---|---|---|---|---|
+| `pkce-required` | RFC 9700 §2.1.1・RFC 7636 | 認可コードの要求には `code_challenge` を必須にする（機密クライアントも） | テスト | `AuthorizationCodeFlowTest#PKCEのcode_challengeが無ければ認可コードを出さない`・`OidcClientRegistrationTest#PKCE必須でリフレッシュトークンを使い回さない`・`oauth/pkce-required` |
+| `pkce-s256` | RFC 9700 §2.1.1・RFC 7636 §4.2 | `plain` は受け付けず `S256` だけにする | テスト | `AuthorizationCodeFlowTest#PKCEのplainでは認可コードを出さない`・`RfcConformanceTest#ディスカバリの発行者と各エンドポイントは同じ発行者の下にありcodeとS256だけを示す` |
+| `pkce-verifier` | RFC 7636 §4.6 | `code_verifier` が無い・合わないなら交換しない | テスト | `AuthorizationCodeFlowTest#code_verifierが無ければ交換しない`・`AuthorizationCodeFlowTest#違うcode_verifierでは交換しない`・`AuthorizationCodeFlowTest#正しいcode_verifierなら交換できる` |
+| `redirect-exact` | RFC 9700 §4.1.3・RFC 6749 §3.1.2 | `redirect_uri` は登録したものと完全一致だけ。違えば転送しない | テスト | `AuthorizationCodeFlowTest#登録の無いredirect_uriへは転送しない` |
+| `redirect-https` | RFC 8252 §7.3・RFC 9700 §4.1 | 登録する `redirect_uri` は https か loopback の IP だけ（`localhost`・ワイルドカード不可） | 規約 | `oauth/redirect-uri-https` |
+| `no-implicit` | RFC 9700 §2.1.2 | implicit（`response_type=token`）でトークンを出さない | テスト | `AuthorizationCodeFlowTest#implicitのresponse_type_tokenではトークンを出さない`・`oauth/implicit-password-grant` |
+| `auth-state` | RFC 6749 §4.1.2 | 認可コードの応答に、認可要求の `state` をそのまま返す | テスト | `RfcConformanceTest#認可コードの応答には認可要求のstateをそのまま返す` |
+| `auth-error-state` | RFC 6749 §4.1.2.1 | 登録済みの `redirect_uri` へ返すエラーにも `state` を付け、コードは出さない | テスト | `RfcConformanceTest#登録済みのredirect_uriへのエラーはstateを付けて返し認可コードを出さない` |
+| `auth-iss` | RFC 9207 | 認可の応答に `iss` を付けて、発行者の取り違え（mix-up）を防ぐ | 未 | 応答に `iss` は付いていない（2026-12-12 に確かめた）。発行者が1つだけで、クライアントが複数の発行者を使わないうちは影響が小さい。複数の発行者を相手にするクライアントを受けるときに見直す |
+| `consent` | RFC 6749 §10.2 | 同意が要るクライアントでは、利用者の同意なしにコードを出さない | 未 | 同意画面を通る経路のテストが無い（`docs/harness.md` §7.5 の残り） |
+| `code-once` | RFC 6749 §4.1.2 | 認可コードは一度だけ。二度目が来たら、そのコードで出したトークンも取り消す | テスト | `AuthorizationCodeFlowTest#認可コードは一度しか使えず二度目が来たら出したトークンも無効にする` |
+| `code-expiry` | RFC 6749 §4.1.2 | 認可コードの寿命は短くし、期限切れでは交換しない | テスト | `AuthorizationCodeFlowTest#期限切れの認可コードでは交換しない` |
+| `code-redirect-match` | RFC 6749 §4.1.3 | トークン要求の `redirect_uri` が認可要求と違えば交換しない | テスト | `AuthorizationCodeFlowTest#トークン要求のredirect_uriが認可要求と違えば交換しない` |
+| `code-client-binding` | RFC 6749 §4.1.3 | 別のクライアントに出した認可コードでは交換しない | テスト | `RfcConformanceTest#別のクライアントに出した認可コードでは交換しない` |
+| `client-auth` | RFC 6749 §3.2.1・§2.3 | 機密クライアントは認証してから交換する。失敗してもコードを使い切らない | テスト | `AuthorizationCodeFlowTest#クライアントの認証が無いか違えば交換しない` |
+| `token-no-store` | RFC 6749 §5.1 | トークン応答に `Cache-Control: no-store`・`Pragma: no-cache` を付ける | テスト | `RfcConformanceTest#トークン応答はキャッシュさせずBearerで返す` |
+| `token-error` | RFC 6749 §5.2 | トークンエンドポイントのエラーは JSON の `error`（`invalid_grant` 等）で返す | テスト | `RfcConformanceTest#トークンエンドポイントのエラーはJSONのerrorで返しトークンを出さない` |
+| `no-password-grant` | RFC 9700 §2.4 | `password` グラントでトークンを出さない | テスト | `AuthorizationCodeFlowTest#passwordグラントでは出さない`・`oauth/implicit-password-grant` |
+| `refresh-rotation` | RFC 9700 §4.14.2 | リフレッシュトークンはローテーションし、使い回しを見つけたら許可を丸ごと失効させる | テスト | `AuthorizationCodeFlowTest#リフレッシュトークンは使い回さず使った古いトークンでは出さない`・`AuthorizationCodeFlowTest#使い回しを見つけたら今有効なトークンも失効させる`・`oauth/refresh-rotation` |
+| `refresh-scope` | RFC 6749 §6 | リフレッシュで元の許可より広い scope を出さない | テスト | `AuthorizationCodeFlowTest#リフレッシュで元の許可に無いscopeを求めたら出さない` |
+| `id-token-claims` | OpenID Connect Core 1.0 §2・§3.1.3.7 | ID トークンは署名を検証でき、`iss`（発行者）・`aud`（クライアント）・`sub`・`iat`・`exp` を持つ | テスト | `RfcConformanceTest#IDトークンは署名を検証でき発行者と宛先と期限と認可要求のnonceを持つ` |
+| `id-token-nonce` | OpenID Connect Core 1.0 §3.1.2.1・§3.1.3.7 | 認可要求の `nonce` をそのまま ID トークンに入れる。無ければ入れない | テスト | `RfcConformanceTest#IDトークンは署名を検証でき発行者と宛先と期限と認可要求のnonceを持つ`・`RfcConformanceTest#認可要求にnonceが無ければIDトークンにnonceを入れない` |
+| `id-token-acr` | OpenID Connect Core 1.0 §2 | `acr` は実際に使った認証の方法を表す | 未 | 認証のクラス名で決めていて壊れやすい（`docs/harness.md` §3.2 `review/authn-context`）。テストは無い |
+| `discovery` | OpenID Connect Discovery 1.0 §3・§4.3・RFC 8414 §2・§3 | メタデータの `issuer` と各エンドポイントが一致し、出せる応答の種類・PKCE の方法・署名の方式を正しく示す | テスト | `RfcConformanceTest#ディスカバリの発行者と各エンドポイントは同じ発行者の下にありcodeとS256だけを示す` |
+| `jwks-public` | RFC 7517・OpenID Connect Core 1.0 §10.1 | JWKS には公開鍵だけを出し、署名に使う今の鍵の `kid` を載せる | テスト | `JwksEndpointTest#JWKSに今の鍵のkidが載り秘密鍵の成分は出さない`・`SigningKeysTest#署名には今の鍵だけを使い旧鍵は公開鍵としてJWKSに並べる` |
+| `userinfo` | OpenID Connect Core 1.0 §5.3 | userinfo はアクセストークンで認可し、`sub` が ID トークンと同じ | 未 | userinfo のテストが無い。自分のアプリに提供するときに足す |
+| `revocation` | RFC 7009 | 取り消し要求はクライアントを認証し、そのクライアントのトークンだけを取り消す | 未 | revocation のテストが無い（introspection は他のテストの確かめに使っているだけ） |
+| `introspection-auth` | RFC 7662 §2.1・§4 | introspection は認証した呼び出し元にだけ答える | 未 | 認証なしの introspection を拒むテストが無い |
+| `clickjacking` | RFC 6749 §10.13 | ログイン・同意の画面を他のサイトの枠に入れさせない（`X-Frame-Options` 等） | テスト | `RfcConformanceTest#ログイン画面は他のサイトの枠に入れさせない`・`web/frame-options-disable` |
+| `par` | RFC 9126 | 認可要求のパラメータを先にサーバへ送る（PAR） | 対象外 | 使っていない（必須ではない）。高い保証が要るクライアントを受けるときに見直す |
+| `dpop` | RFC 9449 | アクセストークンを送り手の鍵に結び付ける（DPoP） | 対象外 | 使っていない（Bearer のまま。寿命が短いことで受ける＝`docs/harness.md` §7.5 の判断3） |

@@ -37,6 +37,7 @@ model: opus
 | `review/test-mutation` | 大事な見張りが、壊すと本当に落ちるか（変異）を確かめた形跡があるか。無いなら、どの1行を壊して確かめるべきか |
 | `review/rule-canary` | 規約テストを足した・変えた差分に、`CanaryRulesTest` の見本（当たるべき／当たってはいけない）が足されているか |
 | `review/public-repo` | 差分・PR 説明・記録に秘密情報や個人情報が入っていないか |
+| `review/rfc-conformance` | 認可・トークン・ディスカバリ・クライアントの設定・ID トークンを変える差分で、`docs/rfc-conformance.md` の該当行（扱い・確かめるもの）が今の振る舞いと合っているか。新しいエンドポイント・パラメータ・グラントを足したのに行が無くないか。表の要約が RFC の要件と食い違っていないか |
 | `review/docs-sync` | 規約・環境変数・判断が `docs/harness.md`・`CLAUDE.md`・`.env.example`・README に反映されているか |
 
 どれにも当たらなければ `[review/other]`（＝観点に足す候補。何の観点かを1行で添える）。

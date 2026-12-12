@@ -45,6 +45,10 @@ class CanaryRulesTest {
                 Arguments.of("web/csrf-disable", "", "http.csrf(CsrfConfigurer::disable);"),
                 Arguments.of("oauth/redirect-uri-https", "", ".redirectUri(\"http://127.0.0.1.attacker.example/cb\")"),
                 Arguments.of("oauth/redirect-uri-https", "", ".redirectUri(\"http://127.0.0.1@evil.example/cb\")"),
+                Arguments.of("web/frame-options-disable", "", ".headers(h -> h.frameOptions(f -> f.disable()))"),
+                Arguments.of("web/frame-options-disable", "", ".headers((headers) -> headers.frameOptions(HeadersConfigurer.FrameOptionsConfig::disable))"),
+                Arguments.of("web/frame-options-disable", "", "http.headers(AbstractHttpConfigurer::disable);"),
+                Arguments.of("web/frame-options-disable", "", "http.headers(h -> h.disable());"),
                 Arguments.of("arch/layer", "data", "import com.example.authserver.web.LoginController;"),
                 Arguments.of("arch/layer", "service", "import com.example.authserver.web.LoginController;"),
                 Arguments.of("rules/allow-needs-reason", "", "System.out.println(\"x\"); // rules:allow log/stdout"));
@@ -68,6 +72,8 @@ class CanaryRulesTest {
                 Arguments.of("", " * System.out in javadoc {noop}"),
                 Arguments.of("", "System.out.println(\"x\"); // rules:allow log/stdout カナリアの見本"),
                 Arguments.of("", "http.csrf(Customizer.withDefaults());"),
+                Arguments.of("", ".headers(h -> h.frameOptions(f -> f.sameOrigin()))"),
+                Arguments.of("", ".headers(h -> h.contentSecurityPolicy(c -> c.policyDirectives(\"frame-ancestors 'none'\")))"),
                 Arguments.of("", ".authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)"),
                 Arguments.of("", ".redirectUri(\"http://[::1]:8080/cb\")"),
                 Arguments.of("web", "import com.example.authserver.service.PasswordResetTokenService;"),
@@ -148,6 +154,7 @@ class CanaryRulesTest {
     static Stream<Arguments> 複数行にまたがる違反() {
         return Stream.of(
                 Arguments.of("web/csrf-disable", Arrays.asList("http.csrf(c -> c", "    .disable());")),
+                Arguments.of("web/frame-options-disable", Arrays.asList(".headers(headers -> headers", "    .frameOptions(frame -> frame", "        .disable()))")),
                 Arguments.of("log/sensitive", Arrays.asList("log.info(\"reset link {}\",", "    resetLink);")));
     }
 
