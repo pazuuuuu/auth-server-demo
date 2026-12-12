@@ -313,7 +313,8 @@
 
 - 設定：既定 `app.issuer=${APP_ISSUER:${APP_BASE_URL:}}`。`dev` は `http://127.0.0.1:8080`（パスキーの RP ID・デモのクライアントの `redirect_uri` と同じホスト。再設定リンクの既定も同じにし、README の手順も `127.0.0.1` にした）。テストは `http://localhost`（MockMvc の既定の要求と同じ）。http の loopback を許すのは `dev` とテストだけ
 - テスト：`RfcConformanceTest#発行者は設定で固定し要求のHostやスキームでは変わらない`（別の Host・https で来ても、メタデータの `issuer`・エンドポイント・認可の応答の `iss`・ID トークンの `iss` が同じ）、`OidcClientRegistrationTest` の4件（形が違えば起動しない・http の loopback はフラグのあるときだけ・Bean が確かめてから設定する・本番と `dev` の設定ファイルの値）、拒むときのメッセージに値が入らないこと。表（`docs/rfc-conformance.md`）に `issuer-fixed` を足した（行数の下限 `MIN_ROWS` を 32 に上げた。上げ忘れたら `docs/rfc-trace` が止めた）
-- わざと破って確かめた：`AuthorizationServerSettings` に issuer を渡さない → 別の Host のテストが落ちる。MUTATIONS_PLACEHOLDER
+- わざと破って確かめた：`AuthorizationServerSettings` に issuer を渡さない → 別の Host のテストが落ちる。（`harness-reviewer` の指摘で直した後）Bean で確かめない／http の loopback のフラグを見ない／拒んだ値をメッセージに入れる／パスを確かめない → どれも `OidcClientRegistrationTest` が落ちる
+- `harness-reviewer`（1周目）：🔴2件（対応表の行が RFC の要件と方針・緩い例外を分けていない・`APP_BASE_URL` の説明が古い）と🟡5件（パスつきの issuer・本番でも http の loopback を許す・拒んだ値をメッセージに入れる・Bean の呼び出しと本番の設定をテストが見ていない・`dev` の `127.0.0.1` と README の `localhost` の食い違い）を直した。🟡1件（パスキーの RP ID・origin が `127.0.0.1` の定数のまま＝前からある）は範囲の外として PR で判断を仰ぐ
 - 既存の環境への影響：**本番で `APP_ISSUER` も `APP_BASE_URL` も無いと起動しない**。`APP_BASE_URL` が `http://` のまま（`dev` 以外は loopback も）・パスや末尾の `/` があっても起動しない。issuer の値が今と変わると、今出ているトークン（`iss` が古い値）はクライアントの検証で通らなくなるので、今クライアントが見ている URL と同じ値にする
 - 知っておくこと：エンドポイントの URL（メタデータ）も issuer から作られるので、プロキシの背後で forward-headers を設定しなくても `https` のまま出る。再設定リンク（`APP_BASE_URL`）は今までどおり別に使う
 
