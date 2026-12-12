@@ -21,7 +21,12 @@ export async function handleCallback(userManager, url, { issuer, nowSeconds = Ma
     throw new Error(issProblem);
   }
   const user = await userManager.signinRedirectCallback(url);
-  const problems = idTokenProblems(decodeJwtPayload(user.id_token), { issuer, clientId: CLIENT_ID, nowSeconds });
+  let problems;
+  try {
+    problems = idTokenProblems(decodeJwtPayload(user.id_token), { issuer, clientId: CLIENT_ID, nowSeconds });
+  } catch (e) {
+    problems = [`ID トークンを読めない（${e.message}）`];
+  }
   if (problems.length > 0) {
     await userManager.removeUser();
     throw new Error(`ID トークンを受け取らなかった：${problems.join("・")}`);

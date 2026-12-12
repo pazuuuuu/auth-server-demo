@@ -90,7 +90,7 @@ public class SecurityConfig {
             log.warn("Passkeys will not work: the issuer host is an IP address, which browsers reject as a WebAuthn RP ID. Use a domain name such as localhost");
         }
         http
-            // トークンの窓口は POST だけを上のチェーンが受けるので、ブラウザの事前確認（OPTIONS /oauth2/token）はこちらに来る。
+            // 上のチェーンはトークンの窓口を POST、userinfo を GET・POST だけ受けるので、ブラウザの事前確認（OPTIONS）はこちらに来る。
             // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）
             .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))
             .authorizeHttpRequests((authorize) -> authorize

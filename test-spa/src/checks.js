@@ -3,6 +3,7 @@
  * ライブラリは ID トークンの sub と nonce しか見ない（iss・aud・exp・認可の応答の iss は見ない）。
  * このテスト用 RP は「サーバーを直したときの試し場」なので、サーバーが返すべきものを返しているかを落とさずに見る。
  * 署名は確かめない（トークンの窓口から TLS で直接受け取る ID トークンは、署名の代わりに TLS の相手で確かめてよい＝OpenID Connect Core 1.0 §3.1.3.7）。
+ * 手元の既定 http://localhost:8080 は TLS が無いが、loopback なので通り道が PC の外に出ない。https でない認可サーバを PC の外に置くときは、この前提が崩れる。
  */
 
 /** JWT の中身（payload）を読む。表示と確かめのためだけ。 */
@@ -26,8 +27,11 @@ export function idTokenProblems(claims, { issuer, clientId, nowSeconds }) {
   if (!aud.includes(clientId)) {
     problems.push(`aud にこのクライアントが無い（${aud.join(", ")}）`);
   }
-  if (aud.length > 1 && claims.azp !== clientId) {
-    problems.push("aud が複数なのに azp がこのクライアントでない");
+  if (aud.length > 1 && claims.azp === undefined) {
+    problems.push("aud が複数なのに azp が無い");
+  }
+  if (claims.azp !== undefined && claims.azp !== clientId) {
+    problems.push(`azp がこのクライアントでない（${claims.azp}）`);
   }
   if (typeof claims.exp !== "number" || claims.exp <= nowSeconds) {
     problems.push("期限（exp）が切れているか無い");

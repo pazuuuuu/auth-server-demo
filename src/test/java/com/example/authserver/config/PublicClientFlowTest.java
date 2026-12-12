@@ -7,6 +7,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
+import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -16,6 +19,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -41,6 +45,9 @@ class PublicClientFlowTest {
     @Autowired
     ObjectMapper json;
 
+    @Autowired
+    RegisteredClientRepository clients;
+
     @Test
     void 公開クライアントはPKCEが無ければ認可コードを出さない() throws Exception {
         MultiValueMap<String, String> params = redirectParams(mvc.perform(authorize()).andReturn());
@@ -61,6 +68,29 @@ class PublicClientFlowTest {
         assertThat(tokens.has("refresh_token")).isFalse();
         // ブラウザから呼べるよう、SPA の origin には応答を読ませる（BrowserClientCorsTest）
         assertThat(result.getResponse().getHeader("Access-Control-Allow-Origin")).isEqualTo(ORIGIN);
+    }
+
+    @Test
+    void 公開クライアントにはグラントにrefresh_tokenを書いてもリフレッシュトークンを出さない() throws Exception {
+        // 登録を書き間違えても出ない（守りはトークンを作る側＝CustomRefreshTokenGenerator。spa-client の登録は OidcClientRegistrationTest）
+        String clientId = "public-with-refresh-grant-" + UUID.randomUUID();
+        clients.save(RegisteredClient.from(clients.findByClientId(CLIENT_ID))
+                .id(UUID.randomUUID().toString()).clientId(clientId)
+                .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
+                .build());
+
+        String code = redirectParams(mvc.perform(get("/oauth2/authorize").with(user("spa-user"))
+                .queryParam("response_type", "code").queryParam("client_id", clientId).queryParam("scope", "openid")
+                .queryParam("redirect_uri", REDIRECT).queryParam("state", "s")
+                .queryParam("code_challenge", challenge(VERIFIER)).queryParam("code_challenge_method", "S256")).andReturn())
+                .getFirst("code");
+        MvcResult result = mvc.perform(post("/oauth2/token")
+                .param("grant_type", "authorization_code").param("code", code).param("redirect_uri", REDIRECT)
+                .param("client_id", clientId).param("code_verifier", VERIFIER)).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(result).path("access_token").asText()).isNotEmpty();
+        assertThat(body(result).has("refresh_token")).isFalse();
     }
 
     @Test

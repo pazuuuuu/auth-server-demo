@@ -19,6 +19,11 @@ describe("ID トークンの確かめ（OpenID Connect Core 1.0 §3.1.3.7）", (
   it("宛先にこのクライアントが無ければ受け取らない", () => {
     expect(problems({ ...ok, aud: ["oidc-client"], azp: "oidc-client" }).length).toBeGreaterThan(0);
     expect(problems({ ...ok, aud: ["spa-client", "other"], azp: "other" })).toHaveLength(1);
+    expect(problems({ ...ok, aud: ["spa-client", "other"], azp: undefined })).toHaveLength(1);
+  });
+
+  it("azp があればこのクライアントでなければ受け取らない（aud が1つでも）", () => {
+    expect(problems({ ...ok, aud: "spa-client", azp: "oidc-client" })).toHaveLength(1);
   });
 
   it("期限が切れているか無ければ受け取らない", () => {
