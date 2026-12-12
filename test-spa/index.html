@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>テスト用 RP（SPA）</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; max-width: 60rem; }
+    table { border-collapse: collapse; margin-bottom: 1.5rem; }
+    th, td { border: 1px solid #ccc; padding: .3rem .6rem; text-align: left; vertical-align: top; }
+    th { background: #f4f4f4; }
+    .note { color: #555; font-size: .9rem; }
+    #error { color: #b00020; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>テスト用 RP（ブラウザだけで動く SPA）</h1>
+  <p class="note">公開クライアント <code>spa-client</code>。トークンはこのページのメモリにだけ置くので、再読み込みするとログインし直しになる（docs/test-rp.md §5）。</p>
+  <p id="error" hidden></p>
+
+  <section id="anonymous" hidden>
+    <p>まだログインしていない。</p>
+    <button id="login" type="button">認可サーバでログインする</button>
+  </section>
+
+  <section id="signed-in" hidden>
+    <h2>ID トークンの claim</h2>
+    <table id="id-token"></table>
+    <h2>userinfo</h2>
+    <table id="userinfo"></table>
+    <h2>アクセストークン</h2>
+    <p class="note">値そのものは表示しない。</p>
+    <table id="access-token"></table>
+    <button id="logout" type="button">ログアウト（認可サーバからも）</button>
+  </section>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

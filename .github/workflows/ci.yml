@@ -2,7 +2,8 @@
 # Tests run against an in-memory H2 database (src/test/resources/application.properties),
 # so no Supabase credentials or secrets are needed here.
 # The auth rule sensors (AuthRulesTest / CanaryRulesTest / RfcConformanceRulesTest, docs/harness.md §3.1) run as part of verify.
-# The local test RP (test-rp/, a separate Maven project; docs/test-rp.md) is built and tested next.
+# The local test RP (test-rp/, a separate Maven project; docs/test-rp.md) is built and tested next,
+# then the browser-only test RP (test-spa/, Node.js; docs/test-rp.md §5).
 # The harness hooks themselves (.claude/hooks/tests) are tested right after.
 # Every run also uploads the harness events (findings + the CI result; a red push to main is "main-red")
 # as the artifact harness-events (docs/harness.md §2).
@@ -43,6 +44,23 @@ jobs:
         if: success() || failure()
         run: ./mvnw -B -ntp -f test-rp/pom.xml verify
 
+      # ブラウザだけで動くテスト用 RP（test-spa/・docs/test-rp.md §5）。単体テストと、ビルドが通ること
+      - uses: actions/setup-node@v4
+        if: success() || failure()
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: test-spa/package-lock.json
+
+      - name: Build and test the browser-only test RP
+        id: spa
+        if: success() || failure()
+        working-directory: test-spa
+        run: |
+          npm ci
+          npm test
+          npm run build
+
       # ハーネスのフック（Stop フック・事象の口）そのもののテスト（docs/harness.md §7.1）。標準ライブラリだけ・数秒
       - name: Test harness hooks
         id: hooks
@@ -54,7 +72,7 @@ jobs:
         env:
           HARNESS_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         # どの段で落ちたかを ci/result の failed_steps に残す（docs/harness.md §4・PR #9 Y2 案A）
-        run: python3 .claude/hooks/harness_events.py ci --status ${{ job.status }} --steps "verify=${{ steps.verify.outcome }},rp=${{ steps.rp.outcome }},hooks=${{ steps.hooks.outcome }}"
+        run: python3 .claude/hooks/harness_events.py ci --status ${{ job.status }} --steps "verify=${{ steps.verify.outcome }},rp=${{ steps.rp.outcome }},spa=${{ steps.spa.outcome }},hooks=${{ steps.hooks.outcome }}"
 
       - name: Upload harness events (always)
         if: always()
