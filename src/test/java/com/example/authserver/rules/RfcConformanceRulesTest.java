@@ -26,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * テストの名前を変えた・消したのに表が古いまま、「テスト」と書いたのに何も指していない、を落とす。
  * 下半分はわざと壊した表で当たることを見るカナリア（docs/harness.md §5 段階1「入れたルールは1回わざと破って落ちることを確かめる」）。
  */
-class RfcConformanceDocTest {
+class RfcConformanceRulesTest {
 
     static final Path DOC = Paths.get("docs/rfc-conformance.md");
     private static final Path TESTS = Paths.get("src/test/java");
@@ -36,25 +36,32 @@ class RfcConformanceDocTest {
 
     private static final Pattern REF = Pattern.compile("`([^`]+)`");
     private static final Pattern TEST_REF = Pattern.compile("^(\\w+)#(\\S+)$");
-    private static final Pattern RULE_REF = Pattern.compile("^(?!review/)[a-z]+/[a-z-]+$");   // review/… は reviewer の観点（§3.2）で規約ではない
+    private static final Pattern RULE_REF = Pattern.compile("^(?!review/)[a-z0-9]+/[a-z0-9-]+$");   // review/… は reviewer の観点（§3.2）で規約ではない
     private static final Pattern ID = Pattern.compile("^`([a-z0-9-]+)`$");
     private static final Set<String> NEEDS_REF = Set.of("テスト", "規約");
     private static final Set<String> NEEDS_REASON = Set.of("未", "対象外");
+    /** 同じ単純名のテストクラスが2つあるときの印（どちらのメソッドか決められない）。 */
+    static final String AMBIGUOUS = "\u0000ambiguous";
+    /**
+     * 表の行の数の下限（ラチェット）。表の決まりは「行を消さずに扱いを変える」なので、減ったら落とす。行を足したら上げる。
+     */
+    static final int MIN_ROWS = 31;
 
     @Test
     void 対応表は実在するテストと規約を指す() throws IOException {
         Map<String, String> sources;
         try (Stream<Path> s = Files.walk(TESTS)) {
             sources = s.filter((p) -> p.toString().endsWith(".java")).collect(Collectors.toMap(
-                    (p) -> p.getFileName().toString().replaceFirst("\\.java$", ""), RfcConformanceDocTest::readQuietly, (a, b) -> a + b));
+                    (p) -> p.getFileName().toString().replaceFirst("\\.java$", ""), RfcConformanceRulesTest::readQuietly, (a, b) -> AMBIGUOUS));
         }
         String rules = Files.readString(RULES, StandardCharsets.UTF_8);
-        Violations v = new Violations("RfcConformanceDocTest");
+        Violations v = new Violations("RfcConformanceRulesTest");
 
         int rows = check(DOC, Files.readAllLines(DOC, StandardCharsets.UTF_8), sources::get, rules, v);
 
         v.assertNone();
-        assertThat(rows).as("対応表の行が読めていない（見出し「## 対応表」や列の形が変わった？）").isGreaterThan(0);
+        assertThat(rows).as("対応表の行が %d 行より減った（見出し「## 対応表」が変わった？行を消した？）。"
+                + "行は消さずに扱いを変える。行を足したら MIN_ROWS を上げる", MIN_ROWS).isGreaterThanOrEqualTo(MIN_ROWS);
     }
 
     /**
@@ -111,12 +118,18 @@ class RfcConformanceDocTest {
                 if (tm.matches()) {
                     anyTest = true;
                     String source = testSource.apply(tm.group(1));
-                    if (source == null) {
+                    if (AMBIGUOUS.equals(source)) {
+                        v.add(doc, n, raw, RULE, "同じ名前のテストクラスが2つあり、どちらか決められない（" + ref + "）",
+                                "テストクラスの名前を重ならないようにする", BASIS);
+                    } else if (source == null) {
                         v.add(doc, n, raw, RULE, "テストのクラスが無い（" + ref + "）",
                                 "クラス名を直すか、消したならこの行の扱いを「未」にして理由を書く", BASIS);
-                    } else if (!source.contains("void " + tm.group(2) + "(")) {
-                        v.add(doc, n, raw, RULE, "テストのメソッドが無い（" + ref + "）",
-                                "メソッド名を今の名前に直すか、消したならこの行の扱いを「未」にして理由を書く", BASIS);
+                    } else {
+                        String problem = method(source, tm.group(2));
+                        if (problem != null) {
+                            v.add(doc, n, raw, RULE, "テストのメソッドが" + problem + "（" + ref + "）",
+                                    "メソッド名を今の名前に直すか、消した・止めたならこの行の扱いを「未」にして理由を書く", BASIS);
+                        }
                     }
                 } else if (RULE_REF.matcher(ref).matches()) {
                     anyRule = true;
@@ -124,6 +137,9 @@ class RfcConformanceDocTest {
                         v.add(doc, n, raw, RULE, "規約のルールID が無い（" + ref + "）",
                                 "docs/harness.md §3.1 のルールID に直す", BASIS);
                     }
+                } else if (NEEDS_REF.contains(status)) {
+                    v.add(doc, n, raw, RULE, "読めない参照（" + ref + "）",
+                            "`クラス名#メソッド名` か `分類/名前` のルールID だけを書く（説明は要件の列へ）", BASIS);
                 }
             }
             if ("テスト".equals(status) && !anyTest) {
@@ -141,6 +157,31 @@ class RfcConformanceDocTest {
         return rows;
     }
 
+    /**
+     * テストのソースに、そのメソッドが動く形であるか。問題が無ければ null、あれば何が問題か。
+     * コメントの中だけにある・{@code @Disabled} が付いている、は無いのと同じに扱う。
+     */
+    static String method(String source, String name) {
+        String[] lines = source.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String t = lines[i].trim();
+            if (!t.contains("void " + name + "(") || t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) {
+                continue;
+            }
+            for (int k = i - 1; k >= 0; k--) {
+                String a = lines[k].trim();
+                if (!a.startsWith("@")) {
+                    break;
+                }
+                if (a.startsWith("@Disabled")) {
+                    return "止められている（@Disabled）";
+                }
+            }
+            return null;
+        }
+        return "無い";
+    }
+
     private static String readQuietly(Path p) {
         try {
             return Files.readString(p, StandardCharsets.UTF_8);
@@ -151,14 +192,16 @@ class RfcConformanceDocTest {
 
     // --- カナリア（わざと壊した表で当たるか。記録はしない） ---
 
-    private static final Map<String, String> SOURCES = Map.of("FooTest", "    @Test\n    void 守る() {}\n");
+    private static final Map<String, String> SOURCES = Map.of(
+            "FooTest", "    @Test\n    void 守る() {}\n\n    @Disabled(\"x\")\n    @Test\n    void 止めた() {}\n\n    // void 消した() {}\n",
+            "DupTest", AMBIGUOUS);
     private static final String RULES_SOURCE = "v.add(file, n, raw, \"web/csrf-disable\", ...";
 
     private static List<String> hits(String... rows) {
         List<String> lines = new ArrayList<>(Arrays.asList("# x", "## 対応表", "", "| ID | 出典 | 要件 | 扱い | 確かめるもの |", "|---|---|---|---|---|"));
         lines.addAll(Arrays.asList(rows));
         Violations v = new Violations("canary", false);
-        check(Paths.get("docs/canary.md"), lines, SOURCES::get, RULES_SOURCE, v);
+        check(Paths.get("docs/canary.md"), lines, SOURCES::get, RULES_SOURCE + " \"oauth2/x9\"", v);
         return v.ruleIds();
     }
 
@@ -176,6 +219,11 @@ class RfcConformanceDocTest {
         assertThat(hits("| `a` | RFC 1 | x | テスト | `FooTest#消えた` |")).containsExactly(RULE);
         assertThat(hits("| `a` | RFC 1 | x | テスト | `BarTest#守る` |")).containsExactly(RULE);
         assertThat(hits("| `a` | RFC 1 | x | 規約 | `web/no-such-rule` |")).containsExactly(RULE);
+        assertThat(hits("| `a` | RFC 1 | x | テスト | `FooTest#止めた` |")).containsExactly(RULE);       // @Disabled
+        assertThat(hits("| `a` | RFC 1 | x | テスト | `FooTest#消した` |")).containsExactly(RULE);       // コメントの中だけ
+        assertThat(hits("| `a` | RFC 1 | x | テスト | `DupTest#守る` |")).containsExactly(RULE);        // 同じ単純名のクラスが2つ
+        assertThat(hits("| `a` | RFC 1 | x | テスト | `FooTest#守る`・`FooTest.守る` |")).containsExactly(RULE); // 読めない参照
+        assertThat(hits("| `a` | RFC 1 | x | 規約 | `oauth2/x9` |")).isEmpty();                         // 数字を含むルールID も読む
     }
 
     @Test

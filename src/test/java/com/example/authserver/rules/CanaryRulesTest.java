@@ -49,6 +49,11 @@ class CanaryRulesTest {
                 Arguments.of("web/frame-options-disable", "", ".headers((headers) -> headers.frameOptions(HeadersConfigurer.FrameOptionsConfig::disable))"),
                 Arguments.of("web/frame-options-disable", "", "http.headers(AbstractHttpConfigurer::disable);"),
                 Arguments.of("web/frame-options-disable", "", "http.headers(h -> h.disable());"),
+                Arguments.of("web/frame-options-disable", "", "http.headers().frameOptions().disable();"),
+                Arguments.of("web/frame-options-disable", "", "http.headers().disable();"),
+                Arguments.of("web/frame-options-disable", "", ".headers(h -> h.defaultsDisabled())"),
+                Arguments.of("web/frame-options-disable", "", ".headers(h -> h.frameOptions(f -> { f.disable(); }))"),
+                Arguments.of("web/frame-options-disable", "", ".frameOptions((HeadersConfigurer<HttpSecurity>.FrameOptionsConfig f) -> f.disable())"),
                 Arguments.of("arch/layer", "data", "import com.example.authserver.web.LoginController;"),
                 Arguments.of("arch/layer", "service", "import com.example.authserver.web.LoginController;"),
                 Arguments.of("rules/allow-needs-reason", "", "System.out.println(\"x\"); // rules:allow log/stdout"));
@@ -73,6 +78,7 @@ class CanaryRulesTest {
                 Arguments.of("", "System.out.println(\"x\"); // rules:allow log/stdout カナリアの見本"),
                 Arguments.of("", "http.csrf(Customizer.withDefaults());"),
                 Arguments.of("", ".headers(h -> h.frameOptions(f -> f.sameOrigin()))"),
+                Arguments.of("", ".headers(h -> h.cacheControl(c -> c.disable()))"),
                 Arguments.of("", ".headers(h -> h.contentSecurityPolicy(c -> c.policyDirectives(\"frame-ancestors 'none'\")))"),
                 Arguments.of("", ".authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)"),
                 Arguments.of("", ".redirectUri(\"http://[::1]:8080/cb\")"),
@@ -149,6 +155,13 @@ class CanaryRulesTest {
         AuthRules.checkManagementPort(Paths.get("src/main/resources/application.properties"),
                 Arrays.asList("management.server.port=${MANAGEMENT_PORT:8081}"), v);
         assertThat(v.ruleIds()).isEmpty();
+    }
+
+    @Test
+    void 複数行の1つの違反は1件に数える() {
+        Violations v = new Violations("canary", false);
+        AuthRules.checkJava(JAVA_FILE, Arrays.asList(".headers(headers -> headers", "    .frameOptions(frame -> frame", "        .disable()))"), "", v);
+        assertThat(v.ruleIds()).containsExactly("web/frame-options-disable");
     }
 
     static Stream<Arguments> 複数行にまたがる違反() {

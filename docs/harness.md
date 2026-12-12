@@ -69,8 +69,8 @@
 | `config/prod-defaults` | 既定の `application.properties` で `spring.jpa.hibernate.ddl-auto=update`・`show-sql=true`・security の `DEBUG` を使わない（開発用プロファイルへ） | 本番で意図せずスキーマ変更・ログに資格情報 | **4**（DEBUG 2行・ddl-auto・show-sql） | プロパティ |
 | `config/management-exposure` | （v0.6）既定・`dev` 以外の properties で、actuator の公開は `health`・`prometheus` だけ。health の `show-details`・`show-components` は `never` | env・beans・heapdump 等から資格情報や内部情報が出る（`docs/SLO.md` §6.1） | 0 | プロパティ |
 | `config/management-port` | （v0.6）既定の `application.properties` に `management.server.port` を書く（actuator を利用者向けのポートに出さない）。実行時も、管理用ポートが無い・同じなら起動しない（`MetricsConfig`） | 同上 | 0 | プロパティ（ファイル単位） |
-| `web/frame-options-disable` | （v0.11）`X-Frame-Options`（`headers`・`frameOptions`）を外さない。同じサイトの枠だけ許すなら `sameOrigin()` | RFC 6749 §10.13（ログイン・同意の画面のクリックジャッキング） | 0 | 文字列 |
-| `docs/rfc-trace` | （v0.11）`docs/rfc-conformance.md` の対応表の各行が、実在するテスト（`クラス名#メソッド名`）か規約のルールID を指す。扱いが「未」「対象外」なら理由を書く | 「RFC に沿っている」と書いた根拠が、テストの改名・削除で黙って消えないように（§7.7） | 0 | 文書（`RfcConformanceDocTest`） |
+| `web/frame-options-disable` | （v0.11）`X-Frame-Options`（`headers`・`frameOptions`）を外さない。`headers` 全体を外す・`defaultsDisabled()` も同じ（`defaultsDisabled()` の後で `frameOptions` を足し直すなら `rules:allow` と理由）。同じサイトの枠だけ許すなら `sameOrigin()` | RFC 6749 §10.13（ログイン・同意の画面のクリックジャッキング） | 0 | 文字列 |
+| `docs/rfc-trace` | （v0.11）`docs/rfc-conformance.md` の対応表の各行が、実在して止められていない（`@Disabled` でない）テスト（`クラス名#メソッド名`）か規約のルールID を指す。「テスト」「規約」の行に読めない参照を書かない。扱いが「未」「対象外」なら理由を書く。行の数は下限（ラチェット）より減らさない | 「RFC に沿っている」と書いた根拠が、テストの改名・削除で黙って消えないように（§7.7） | 0 | 文書（`RfcConformanceRulesTest`。名前が `*RulesTest` なので Stop フックでも流れる） |
 | `arch/layer` | `web` → `service` → `data` の向きを守る（`data` が `web` を見ない等） | 層の分離 | 0 | ArchUnit 候補 |
 
 ### 3.2 推論系（判断が要る）→ `harness-reviewer` の観点
@@ -260,18 +260,19 @@
 | 足したもの | 中身 |
 |---|---|
 | `docs/rfc-conformance.md` | 要件31行。扱いは `テスト`（22）・`規約`（1）・`未`（6）・`対象外`（2）※行数は v0.11 時点 |
-| `RfcConformanceTest`（9件） | ディスカバリ（OIDC・RFC 8414 の両方で `issuer` と各エンドポイントが一致・`response_types_supported` は `code` だけ・PKCE は `S256` だけ・`password`／`implicit` を示さない・ID トークンの署名に `none` を示さない）／トークン応答に `Cache-Control: no-store`・`Pragma: no-cache`・`token_type=Bearer`（RFC 6749 §5.1）／トークンエンドポイントのエラーは JSON の `error`（§5.2）／ID トークンは JWKS の鍵で署名を検証でき、`iss`＝ディスカバリの `issuer`・`aud`＝クライアントだけ・`sub`・`iat`・`exp`・認可要求の `nonce` を持ち、`nonce` が無い要求では入れない／認可コードの応答に `state` をそのまま返し、登録済みの `redirect_uri` へのエラー（`invalid_scope`）にも `state` を付けてコードは出さない（§4.1.2・§4.1.2.1）／ログイン画面に `X-Frame-Options`（§10.13）／別のクライアントに出した認可コードでは交換しない（§4.1.3。テストの中で2つ目のクライアントを登録する） |
-| 規約 `web/frame-options-disable` | §3.1。見本は `CanaryRulesTest`（当たる4・複数行1・当たらない2） |
-| 規約 `docs/rfc-trace`（`RfcConformanceDocTest`） | §3.1。見本（壊した表で当たる・正しい表と表の外では当たらない）は同じクラスの中に置いた（表の読み方とまとめて変えるため） |
+| `RfcConformanceTest`（11件） | ディスカバリ（OIDC・RFC 8414 の両方で `issuer` が取りに行った URL と一致し各エンドポイントがその下・`response_types_supported` は `code` だけ・PKCE は `S256` だけ・`password`／`implicit` を示さない・ID トークンの署名に `none` を示さない）／トークン応答に `Cache-Control: no-store`・`Pragma: no-cache`・`token_type=Bearer`（RFC 6749 §5.1）／トークンエンドポイントのエラーは JSON の `error`（§5.2）／ID トークンは JWKS の鍵で署名を検証でき、`iss`＝ディスカバリの `issuer`・`aud`＝クライアントだけ・`sub`・`iat`・`exp`・認可要求の `nonce` を持ち、`nonce` が無い要求では入れない／認可コードの応答に `state` をそのまま返し、登録済みの `redirect_uri` へのエラー（`invalid_scope`）にも `state` を付けてコードは出さない（§4.1.2・§4.1.2.1）／ログイン画面と同意画面（別のフィルタチェーン）に `X-Frame-Options`（§10.13）／認可コードの寿命は10分以内（§4.1.2）／別のクライアントに出した認可コードでは交換しない（§4.1.3。テストの中で2つ目のクライアントを登録する） |
+| 規約 `web/frame-options-disable` | §3.1。見本は `CanaryRulesTest`（当たる9・複数行1・複数行を1件に数える1・当たらない3） |
+| 規約 `docs/rfc-trace`（`RfcConformanceRulesTest`） | §3.1。見本（壊した表・`@Disabled`・コメントの中だけのメソッド・同じ名前のクラス・読めない参照で当たる、正しい表と表の外では当たらない）は同じクラスの中に置いた（表の読み方とまとめて変えるため） |
 | 観点 `review/rfc-conformance` | §3.2 |
 
-- わざと破って確かめた：既定のチェーンに `headers(h -> h.frameOptions(f -> f.disable()))` を足す → 「ログイン画面は他のサイトの枠に入れさせない」が落ちる（規約 `web/frame-options-disable` も当たる）。ID トークンの作成で `nonce` を消す・`iss` を変える・`aud` を広げる → ID トークンのテストがそれぞれ落ちる。表に載せたテストの名前を変える → `docs/rfc-trace` が落ちる
+- わざと破って確かめた：既定のチェーンに `headers(h -> h.frameOptions(f -> f.disable()))` を足す → 「ログイン画面は他のサイトの枠に入れさせない」が落ちる。認可サーバのチェーンに足す → 「同意画面は…」だけが落ちる（どちらも規約 `web/frame-options-disable` も当たる）。ID トークンの作成で `nonce` を消す・`iss` を変える・`aud` を広げる → ID トークンのテストがそれぞれ落ちる。表に載せたテストの名前を変える → `docs/rfc-trace` が落ちる
 - `no-store`・エラーの形・ディスカバリの中身・別のクライアントのコードは Spring Authorization Server の振る舞いで、このリポジトリに壊せる1行は無い（版を上げたときの見張り）
 - 知っておくこと：
   - 認可の応答に `iss`（RFC 9207）は付いていない。表では `未`（発行者が1つのうちは影響が小さい）
   - 別のクライアントに出したコードを交換しようとすると、Spring はそのコードを無効にする（正しいクライアントでも以後は交換できない）。漏れたコードを使われたときに安全側
-  - 表は Stop フックの見張る範囲（`src/`・`pom.xml`）の外なので、`docs/` だけの変更は CI と `/pre-pr` の `verify` で見る
-- 残り（表の `未`）：同意画面を通る経路・userinfo・revocation・認証なしの introspection を拒む・`acr` の決め方・`iss`。③（実際に認証を提供する）で使う機能から順にテストを足す
+  - テストを改名・削除したときは Stop フック（`*RulesTest`）でも落ちる。表（`docs/`）だけの変更は Stop フックの見張る範囲（`src/`・`pom.xml`）の外なので、CI と `/pre-pr` の `verify` で見る
+  - 表の要約は、RFC の強さ（MUST／推奨）と、このサーバの方針（必須にしたもの）を分けて書く（v0.11 の reviewer 1周目 Y3）
+- 残り（表の `未`）：同意しない・同意の前にコードを出さないこと・userinfo・revocation・認証なしの introspection を拒む・`acr` の決め方・`iss`。③（実際に認証を提供する）で使う機能から順にテストを足す
 
 ## 8. 段階3：収集ルーチンと週次レポート（v0.10・2026-12-11）
 

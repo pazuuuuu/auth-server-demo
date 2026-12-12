@@ -15,7 +15,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.oidc.OidcScopes;
+import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.authorization.OAuth2Authorization;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationCode;
+import org.springframework.security.oauth2.server.authorization.OAuth2AuthorizationService;
+import org.springframework.security.oauth2.server.authorization.OAuth2TokenType;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClient;
 import org.springframework.security.oauth2.server.authorization.client.RegisteredClientRepository;
@@ -28,6 +33,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -41,7 +47,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /**
  * RFC・OpenID Connect の要件のうち、AuthorizationCodeFlowTest（守りの分岐）で見ていないものを、エンドポイントへの要求で確かめる。
- * 要件とテストの対応は docs/rfc-conformance.md（表に載せたテストが消えたら RfcConformanceDocTest が落ちる）。
+ * 要件とテストの対応は docs/rfc-conformance.md（表に載せたテストが消えたら RfcConformanceRulesTest が落ちる）。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -67,6 +73,9 @@ class RfcConformanceTest {
     @Autowired
     PasswordEncoder passwordEncoder;
 
+    @Autowired
+    OAuth2AuthorizationService authorizations;
+
     // --- メタデータ（OpenID Connect Discovery 1.0・RFC 8414） ---
 
     @Test
@@ -75,13 +84,14 @@ class RfcConformanceTest {
             JsonNode meta = body(mvc.perform(get(path)).andReturn());
             String issuer = meta.path("issuer").asText();
 
-            assertThat(issuer).as(path).startsWith("http");
+            // 取りに行った URL（MockMvc の既定は http://localhost）と issuer が一致する（Discovery §4.3・RFC 8414 §3.3）
+            assertThat(issuer).as(path).isEqualTo("http://localhost");
             for (String endpoint : List.of("authorization_endpoint", "token_endpoint", "jwks_uri")) {
                 assertThat(meta.path(endpoint).asText()).as("%s %s", path, endpoint).startsWith(issuer + "/");
             }
             assertThat(texts(meta.path("response_types_supported"))).as(path).containsExactly("code");
             assertThat(texts(meta.path("code_challenge_methods_supported"))).as(path).containsExactly("S256");
-            assertThat(texts(meta.path("grant_types_supported"))).as(path).doesNotContain("password", "implicit");
+            assertThat(texts(meta.path("grant_types_supported"))).as(path).contains("authorization_code").doesNotContain("password", "implicit");
         }
         JsonNode oidc = body(mvc.perform(get("/.well-known/openid-configuration")).andReturn());
         assertThat(texts(oidc.path("id_token_signing_alg_values_supported"))).contains("RS256").doesNotContain("none");
@@ -164,6 +174,27 @@ class RfcConformanceTest {
 
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
         assertThat(result.getResponse().getHeader("X-Frame-Options")).isIn("DENY", "SAMEORIGIN");
+    }
+
+    @Test
+    void 同意画面は他のサイトの枠に入れさせない() throws Exception {
+        // openid の他に profile を求めると、requireAuthorizationConsent(true) のクライアントでは同意画面（別のフィルタチェーン）が出る
+        MvcResult result = mvc.perform(withPkce(authorize("openid profile", null))).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("consent");
+        assertThat(result.getResponse().getHeader("X-Frame-Options")).isIn("DENY", "SAMEORIGIN");
+    }
+
+    // --- 認可コードの寿命（RFC 6749 §4.1.2：最長10分を推奨） ---
+
+    @Test
+    void 認可コードの寿命は10分以内() throws Exception {
+        String code = code(null);
+
+        OAuth2Authorization authorization = authorizations.findByToken(code, new OAuth2TokenType(OAuth2ParameterNames.CODE));
+        OAuth2AuthorizationCode token = authorization.getToken(OAuth2AuthorizationCode.class).getToken();
+        assertThat(Duration.between(token.getIssuedAt(), token.getExpiresAt())).isPositive().isLessThanOrEqualTo(Duration.ofMinutes(10));
     }
 
     // --- 認可コードとクライアントの結び付き（RFC 6749 §4.1.3） ---
