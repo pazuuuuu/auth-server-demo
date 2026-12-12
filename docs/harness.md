@@ -309,13 +309,13 @@
 | 値をどこから取るか | A 新しい `APP_ISSUER`、無ければ `APP_BASE_URL`／B `APP_ISSUER` だけ（無ければ起動しない）／C `APP_BASE_URL` だけ | **A**（実装の判断。戻せる） | ふつうは公開 URL＝issuer なので、今 `APP_BASE_URL` を設定している環境は設定を足さずに動く。分けたいときだけ `APP_ISSUER` を足す。B は今のデプロイが設定を足すまで起動しなくなる。C は分けられない |
 | どこで止めるか | 起動のとき（`requireValidIssuer`） | — | issuer が無い・絶対 URL でない・https でない・クエリ／フラグメントがある（ここまで RFC 8414 §2）、利用者情報・パス（末尾の `/` を含む）がある（**方針**）なら起動しない。間違った issuer で動くと、クライアントは `iss` の比較で全部失敗する。拒むときのメッセージに値は入れない（利用者情報つきの値でパスワードがログに出ないように） |
 | パスつきの issuer | A 拒む／B 許す | **A**（実装の判断。戻せる） | SAS 1.4 はパスつきの issuer ではエンドポイントを issuer のパスの下に示すが、このサーバは根元でしか受けないので動かない。要るときに受け口ごと入れる |
-| http を許す範囲 | A `dev` とテストのプロファイルだけ、loopback を許す（`app.issuer-allow-http-loopback=true`）／B どのプロファイルでも loopback を許す | **A**（実装の判断。戻せる） | B だと本番でも `http://localhost` の issuer で起動してしまう（RFC 8414 §2 より緩い例外を本番に持ち込まない） |
+| http を許す範囲 | A フラグ `app.issuer-allow-http-loopback` が true のときだけ loopback を許す（`dev` とテストの設定ファイルで true、本番の設定ファイルは false と明示）／B どの設定でも loopback を許す／C コードでプロファイルを見て `dev` 以外では無視する | **A**（実装の判断。戻せる） | B だと本番でも `http://localhost` の issuer で起動してしまう（RFC 8414 §2 より緩い例外を本番に持ち込まない）。C はテストが `dev` のプロファイルを使っていないので仕組みが増える。代償：環境変数 `APP_ISSUER_ALLOW_HTTP_LOOPBACK=true` を置けば本番でも有効になる（運用者が明示したときだけ。README に「本番では設定しない」と書いた） |
 
 - 設定：既定 `app.issuer=${APP_ISSUER:${APP_BASE_URL:}}`。`dev` は `http://127.0.0.1:8080`（パスキーの RP ID・デモのクライアントの `redirect_uri` と同じホスト。再設定リンクの既定も同じにし、README の手順も `127.0.0.1` にした）。テストは `http://localhost`（MockMvc の既定の要求と同じ）。http の loopback を許すのは `dev` とテストだけ
 - テスト：`RfcConformanceTest#発行者は設定で固定し要求のHostやスキームでは変わらない`（別の Host・https で来ても、メタデータの `issuer`・エンドポイント・認可の応答の `iss`・ID トークンの `iss` が同じ）、`OidcClientRegistrationTest` の4件（形が違えば起動しない・http の loopback はフラグのあるときだけ・Bean が確かめてから設定する・本番と `dev` の設定ファイルの値）、拒むときのメッセージに値が入らないこと。表（`docs/rfc-conformance.md`）に `issuer-fixed` を足した（行数の下限 `MIN_ROWS` を 32 に上げた。上げ忘れたら `docs/rfc-trace` が止めた）
 - わざと破って確かめた：`AuthorizationServerSettings` に issuer を渡さない → 別の Host のテストが落ちる。（`harness-reviewer` の指摘で直した後）Bean で確かめない／http の loopback のフラグを見ない／拒んだ値をメッセージに入れる／パスを確かめない → どれも `OidcClientRegistrationTest` が落ちる
 - `harness-reviewer`（1周目）：🔴2件（対応表の行が RFC の要件と方針・緩い例外を分けていない・`APP_BASE_URL` の説明が古い）と🟡5件（パスつきの issuer・本番でも http の loopback を許す・拒んだ値をメッセージに入れる・Bean の呼び出しと本番の設定をテストが見ていない・`dev` の `127.0.0.1` と README の `localhost` の食い違い）を直した。🟡1件（パスキーの RP ID・origin が `127.0.0.1` の定数のまま＝前からある）は範囲の外として PR で判断を仰ぐ
-- 既存の環境への影響：**本番で `APP_ISSUER` も `APP_BASE_URL` も無いと起動しない**。`APP_BASE_URL` が `http://` のまま（`dev` 以外は loopback も）・パスや末尾の `/` があっても起動しない。issuer の値が今と変わると、今出ているトークン（`iss` が古い値）はクライアントの検証で通らなくなるので、今クライアントが見ている URL と同じ値にする
+- 既存の環境への影響：**本番で `APP_ISSUER` も `APP_BASE_URL` も無いと起動しない**。`APP_ISSUER` が無いとき、`APP_BASE_URL` が `http://` のまま（loopback も）・パスや末尾の `/` があっても起動しない。`APP_ISSUER` を設定しても、再設定リンクのために `APP_BASE_URL` は今までどおり要る（無いと `http://localhost:8080`）。issuer の値が今と変わると、今出ているトークン（`iss` が古い値）はクライアントの検証で通らなくなるので、今クライアントが見ている URL と同じ値にする
 - 知っておくこと：エンドポイントの URL（メタデータ）も issuer から作られるので、プロキシの背後で forward-headers を設定しなくても `https` のまま出る。再設定リンク（`APP_BASE_URL`）は今までどおり別に使う
 
 ## 8. 段階3：収集ルーチンと週次レポート（v0.10・2026-12-11）
