@@ -285,12 +285,12 @@
 | `revocation` | 認証なし・別のクライアントでは取り消さず、自分のクライアントなら取り消せる | 同上 |
 | `introspection-auth` | 認証なしには 401 で答えない | 同上 |
 | `id-token-acr` | パスワードでログインしたら Password、パスキーなら PublicKey の `acr` | **不具合を見つけて直した**（下） |
-| `auth-iss` | 認可の応答（コード・エラー）に `iss`＝発行者、メタデータに `authorization_response_iss_parameter_supported: true`（OIDC・RFC 8414 の両方） | **入れた**（下） |
+| `auth-iss` | 認可の応答（コード・エラー）に `iss`＝発行者（issuer を設定していないので、要求のスキーム・Host から決まる。本番で固定するかは PR で確認）、メタデータに `authorization_response_iss_parameter_supported: true`（OIDC・RFC 8414 の両方） | **入れた**（下） |
 
 - **パスキーの利用者はトークンを受け取れなかった**：Spring Authorization Server は認可を `oauth2_authorization` に保存するとき、ログインした認証（principal）を Jackson で JSON にする。Spring Security 6.4 には `WebAuthnAuthentication` の mixin が無いため、「allowlist に無い」として認可コードの段で失敗していた（パスワードのログインでは起きない）。→ `WebAuthnJacksonModule`（mixin：利用者名・user handle・表示名・権限だけを保存し、認証の詳細は保存しない）を、`JdbcOAuth2AuthorizationService` の ObjectMapper（既定と同じ `SecurityJackson2Modules`・`OAuth2AuthorizationServerJackson2Module` に足しただけ）に入れた。あわせて `acr` の判定をクラス名の文字列から型（`instanceof WebAuthnAuthentication`）にした
-  - 既存の DB への影響：表の形は変わらない。パスワードの利用者の行は今までと同じ JSON。Spring Security の版を上げて同じ mixin が入ったら、自前のものと食い違わないか確かめる（入っていれば自前のものを外す）
+  - 既存の DB への影響：表の形は変わらない。パスワードの利用者の行は今までと同じ JSON。保存する JSON の形は `WebAuthnJacksonModuleTest` が見本で固定している（読み戻し・書く形・詳細や IP を含まない）。Spring Security の版を上げて Spring 側に同じ mixin が入っても、後から登録する自前のものが勝つので食い違わない。自前のものを外すときは、**外す前に見本が新しい mixin で読めることを確かめる**（読めないと、使っている途中の認可コード・リフレッシュトークンを持つパスキーの利用者が失敗する。v0.12 reviewer Y3）
 - **`iss`（RFC 9207）**：Spring Authorization Server 1.4 は付けないので、認可エンドポイントの応答の処理（`IssuerAuthorizationResponse`）を差し替えた。中身は Spring の既定の応答と同じ形に `iss` を足しただけで、転送先が確かめられていないエラー（登録の無い `redirect_uri` 等）は既定どおり転送せず 400。クライアントは知らない引数を無視するので、今のクライアントには影響しない
-- 書き方の注意：`Accept` の無い要求で、認証の要るエンドポイント（userinfo・revoke・introspect）を認証なしに呼ぶと、401 でなくログイン画面への 302 になる（`SecurityConfig` の `LoginUrlAuthenticationEntryPoint` が `text/html` に `*/*` も当てる）。答えはしないので守りとしては足りる。テストは `Accept: application/json` で 401、`Accept` なしで「200 でなく本文に情報が無い」を見る
+- **認証なしの機械の要求に 401 を返す**：`Accept` の無い（`*/*`）要求で、認証の要るエンドポイント（userinfo・revoke・introspect）を認証なしに呼ぶと、ログイン画面への 302 になっていた（`SecurityConfig` の `MediaTypeRequestMatcher(TEXT_HTML)` が `*/*` にも当たる）。RFC 7662 §2.3・RFC 7009 §2.2.1・RFC 6750 §3.1 は 401 を求めるので、`*/*` を当てないようにした（v0.12 reviewer Y2 案A）。ブラウザは `text/html` を明示して送るので、ログイン画面への転送は変わらない。テストは `Accept: application/json` と `Accept` なしの両方で 401 を見る
 - わざと破って確かめた：mixin を外す → パスキーの `acr` のテストが allowlist の例外で落ちる。パスキーの判定を外す → パスキーの `acr` が落ちる。`iss` の応答の処理を外す → `iss` のテストが落ちる。エラーの処理で転送先の確認を外す → 既存の「登録の無い redirect_uri へは転送しない」が落ちる。エラーで `state` を付けない → `access_denied` と `invalid_scope` のテストが落ちる。同意・userinfo・revocation・introspection は Spring の振る舞いで、壊せる1行は無い
 
 ## 8. 段階3：収集ルーチンと週次レポート（v0.10・2026-12-11）

@@ -114,11 +114,7 @@ public class AuthorizationServerConfig {
             PlatformTransactionManager transactionManager) {
         JdbcOAuth2AuthorizationService jdbcStore = new JdbcOAuth2AuthorizationService(jdbcTemplate, registeredClientRepository);
         // 既定の ObjectMapper に、パスキーの認証を読み書きする mixin を足す（WebAuthnJacksonModule）
-        ObjectMapper objectMapper = new ObjectMapper();
-        ClassLoader classLoader = JdbcOAuth2AuthorizationService.class.getClassLoader();
-        objectMapper.registerModules(SecurityJackson2Modules.getModules(classLoader));
-        objectMapper.registerModule(new OAuth2AuthorizationServerJackson2Module());
-        objectMapper.registerModule(new WebAuthnJacksonModule());
+        ObjectMapper objectMapper = authorizationObjectMapper();
         JdbcOAuth2AuthorizationService.OAuth2AuthorizationRowMapper rowMapper =
                 new JdbcOAuth2AuthorizationService.OAuth2AuthorizationRowMapper(registeredClientRepository);
         rowMapper.setObjectMapper(objectMapper);
@@ -130,6 +126,16 @@ public class AuthorizationServerConfig {
         return new RefreshTokenReuseDetectingAuthorizationService(
                 jdbcStore, rotatedRefreshTokens,
                 jdbcTemplate, new TransactionTemplate(transactionManager), Clock.systemUTC());
+    }
+
+    /** 認可の保存（attributes 等の JSON）に使う ObjectMapper。Spring の既定に WebAuthnJacksonModule を足したもの。 */
+    static ObjectMapper authorizationObjectMapper() {
+        ObjectMapper objectMapper = new ObjectMapper();
+        ClassLoader classLoader = JdbcOAuth2AuthorizationService.class.getClassLoader();
+        objectMapper.registerModules(SecurityJackson2Modules.getModules(classLoader));
+        objectMapper.registerModule(new OAuth2AuthorizationServerJackson2Module());
+        objectMapper.registerModule(new WebAuthnJacksonModule());
+        return objectMapper;
     }
 
     @Bean

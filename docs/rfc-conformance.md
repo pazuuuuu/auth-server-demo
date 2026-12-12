@@ -30,7 +30,7 @@ v0.2（2026-12-12。未の6件をテストにした＝docs/harness.md §7.8）�
 | `auth-state` | RFC 6749 §4.1.2 | 認可コードの応答に、認可要求の `state` をそのまま返す | テスト | `RfcConformanceTest#認可コードの応答には認可要求のstateをそのまま返す` |
 | `auth-error-state` | RFC 6749 §4.1.2.1 | 登録済みの `redirect_uri` へ返すエラーにも `state` を付け、コードは出さない | テスト | `RfcConformanceTest#登録済みのredirect_uriへのエラーはstateを付けて返し認可コードを出さない` |
 | `auth-iss` | RFC 9207 §2・§3 | 認可の応答（コードもエラーも）に `iss` を付けて、発行者の取り違え（mix-up）を防ぐ。メタデータに `authorization_response_iss_parameter_supported` を示す | テスト | `RfcConformanceTest#認可の応答とエラーには発行者のissを付けメタデータでも示す` |
-| `consent` | RFC 6749 §10.2 | 同意が要るクライアントでは、利用者の同意なしにコードを出さない。同意しなければ `access_denied` を返す | テスト | `RfcConformanceTest#同意の前には認可コードを出さず同意したら出す`・`RfcConformanceTest#同意しなければ認可コードを出さずaccess_deniedをstateを付けて返す` |
+| `consent` | RFC 6749 §10.2・§4.1.2.1 | 同意が要るクライアントでは、利用者の同意なしにコードを出さない。同意しなければ `access_denied` を返す | テスト | `RfcConformanceTest#同意の前には認可コードを出さず同意したら出す`・`RfcConformanceTest#同意しなければ認可コードを出さずaccess_deniedをstateを付けて返す` |
 | `code-once` | RFC 6749 §4.1.2 | 認可コードは一度だけ。二度目が来たら、そのコードで出したトークンも取り消す | テスト | `AuthorizationCodeFlowTest#認可コードは一度しか使えず二度目が来たら出したトークンも無効にする` |
 | `code-expiry` | RFC 6749 §4.1.2 | 認可コードの寿命は短くし（最長10分を推奨）、期限切れでは交換しない | テスト | `AuthorizationCodeFlowTest#期限切れの認可コードでは交換しない`・`RfcConformanceTest#認可コードの寿命は10分以内` |
 | `code-redirect-match` | RFC 6749 §4.1.3 | トークン要求の `redirect_uri` が認可要求と違えば交換しない | テスト | `AuthorizationCodeFlowTest#トークン要求のredirect_uriが認可要求と違えば交換しない` |

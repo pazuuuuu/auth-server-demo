@@ -270,7 +270,7 @@ class RfcConformanceTest {
     @Test
     void userinfoはトークンが無いか取り消されていれば答えない() throws Exception {
         assertThat(mvc.perform(get("/userinfo").accept(MediaType.APPLICATION_JSON)).andReturn().getResponse().getStatus()).isEqualTo(401);
-        assertNoData(mvc.perform(get("/userinfo")).andReturn());    // Accept の無い要求はログイン画面へ転送する（答えはしない）
+        assertUnauthorized(mvc.perform(get("/userinfo")).andReturn());    // Accept なしでも 401（ログイン画面へ転送しない）
 
         String accessToken = body(mvc.perform(tokenRequest(code(null)).with(httpBasic(CLIENT_ID, SECRET))).andReturn())
                 .path("access_token").asText();
@@ -292,7 +292,7 @@ class RfcConformanceTest {
         // 認証なし・別のクライアントでは取り消さない
         assertThat(mvc.perform(post("/oauth2/revoke").accept(MediaType.APPLICATION_JSON).param("token", accessToken))
                 .andReturn().getResponse().getStatus()).isEqualTo(401);
-        assertNoData(mvc.perform(post("/oauth2/revoke").param("token", accessToken)).andReturn());
+        assertUnauthorized(mvc.perform(post("/oauth2/revoke").param("token", accessToken)).andReturn());
         assertThat(mvc.perform(post("/oauth2/revoke").with(httpBasic(other[0], other[1])).param("token", accessToken))
                 .andReturn().getResponse().getStatus()).isIn(400, 401);
         assertThat(active(accessToken)).isTrue();
@@ -312,7 +312,7 @@ class RfcConformanceTest {
         MvcResult result = mvc.perform(post("/oauth2/introspect").accept(MediaType.APPLICATION_JSON).param("token", accessToken)).andReturn();
 
         assertThat(result.getResponse().getStatus()).isEqualTo(401);
-        assertNoData(mvc.perform(post("/oauth2/introspect").param("token", accessToken)).andReturn());
+        assertUnauthorized(mvc.perform(post("/oauth2/introspect").param("token", accessToken)).andReturn());
         assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain("\"active\"");
         assertThat(active(accessToken)).isTrue();   // 対照：認証すれば答える
     }
@@ -407,9 +407,9 @@ class RfcConformanceTest {
         return m.group(1);
     }
 
-    /** 答えていない：200 でなく、本文にトークンや利用者の情報が無い（Accept の無い要求はログイン画面への 302 になる）。 */
-    private static void assertNoData(MvcResult result) throws Exception {
-        assertThat(result.getResponse().getStatus()).isNotEqualTo(200);
+    /** Accept の無い（機械の）要求にも 401 で答え、本文にトークンや利用者の情報が無い。 */
+    private static void assertUnauthorized(MvcResult result) throws Exception {
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
         assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).doesNotContain("\"active\"", "\"sub\"");
     }
 

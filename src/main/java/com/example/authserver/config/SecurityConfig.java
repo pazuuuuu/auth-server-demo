@@ -62,7 +62,7 @@ public class SecurityConfig {
             .exceptionHandling((exceptions) -> exceptions
                 .defaultAuthenticationEntryPointFor(
                     new LoginUrlAuthenticationEntryPoint(SecurityConstants.LOGIN_URL),
-                    new MediaTypeRequestMatcher(MediaType.TEXT_HTML)
+                    htmlOnly()
                 )
             )
             // Accept access tokens for User Info and/or Client Registration
@@ -104,6 +104,16 @@ public class SecurityConfig {
             ); // Enable WebAuthn with explicit RP settings
 
         return http.build();
+    }
+
+    /**
+     * ログイン画面へ転送するのは、text/html を明示した要求（ブラウザ）だけ。Accept なし・{@code *}/{@code *} の要求（機械）には
+     * 401 を返す（RFC 7662 §2.3・RFC 7009 §2.2.1・RFC 6750 §3.1。docs/harness.md §7.8）。
+     */
+    private static MediaTypeRequestMatcher htmlOnly() {
+        MediaTypeRequestMatcher matcher = new MediaTypeRequestMatcher(MediaType.TEXT_HTML);
+        matcher.setIgnoredMediaTypes(java.util.Set.of(MediaType.ALL));
+        return matcher;
     }
 
     /** 登録済みのパスキーは DB に置く（再起動・複数台でも消えない。docs/SLO.md §7）。 */
