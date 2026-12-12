@@ -45,7 +45,7 @@ class RfcConformanceRulesTest {
     /**
      * 表の行の数（ラチェット）。表の決まりは「行を消さずに扱いを変える」なので、減ったら落とす。増えても落として、ここを上げさせる（上げ忘れた行が守られない、を防ぐ）。
      */
-    static final int MIN_ROWS = 31;
+    static final int MIN_ROWS = 32;
 
     @Test
     void 対応表は実在するテストと規約を指す() throws IOException {

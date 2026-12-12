@@ -77,4 +77,18 @@ class OidcClientRegistrationTest {
         }
         AuthorizationServerConfig.requireStrongSecret("0123456789abcdef0123456789abcdef");
     }
+
+    @Test
+    void issuerが無いか形が違えば起動しない() {
+        for (String bad : new String[] {null, "", "  ", "auth.example.com", "/issuer", "http://auth.example.com",
+                "https://auth.example.com/", "https://auth.example.com?x=1", "https://auth.example.com#f",
+                "https://user@auth.example.com", "ftp://auth.example.com", "http://127.0.0.1.evil.example"}) {
+            assertThatThrownBy(() -> AuthorizationServerConfig.requireValidIssuer(bad))
+                    .as("issuer: %s", bad).isInstanceOf(IllegalStateException.class);
+        }
+        for (String ok : new String[] {"https://auth.example.com", "https://auth.example.com/tenant", "https://auth.example.com:8443",
+                "http://localhost", "http://127.0.0.1:8080", "http://[::1]:8080"}) {
+            AuthorizationServerConfig.requireValidIssuer(ok);
+        }
+    }
 }

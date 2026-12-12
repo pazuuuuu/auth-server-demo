@@ -106,6 +106,25 @@ class RfcConformanceTest {
         assertThat(texts(oidc.path("subject_types_supported"))).isNotEmpty();
     }
 
+    @Test
+    void 発行者は設定で固定し要求のHostやスキームでは変わらない() throws Exception {
+        RequestPostProcessor otherHost = (request) -> {
+            request.setScheme("https");
+            request.setServerName("other-name.example");
+            request.setServerPort(443);
+            return request;
+        };
+        for (String path : List.of("/.well-known/openid-configuration", "/.well-known/oauth-authorization-server")) {
+            JsonNode meta = body(mvc.perform(get(path).with(otherHost)).andReturn());
+            assertThat(meta.path("issuer").asText()).as(path).isEqualTo("http://localhost");
+            assertThat(meta.path("token_endpoint").asText()).as(path).startsWith("http://localhost/");
+        }
+        MultiValueMap<String, String> params = redirectParams(mvc.perform(withPkce(authorize("openid", null)).with(otherHost)).andReturn());
+        assertThat(UriUtils.decode(params.getFirst("iss"), StandardCharsets.UTF_8)).isEqualTo("http://localhost");
+        JsonNode tokens = body(mvc.perform(tokenRequest(params.getFirst("code")).with(httpBasic(CLIENT_ID, SECRET)).with(otherHost)).andReturn());
+        assertThat(decoder().decode(tokens.path("id_token").asText()).getIssuer().toString()).isEqualTo("http://localhost");
+    }
+
     // --- トークン応答（RFC 6749 §5.1・§5.2） ---
 
     @Test
