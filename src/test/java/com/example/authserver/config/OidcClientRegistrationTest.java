@@ -56,6 +56,20 @@ class OidcClientRegistrationTest {
     }
 
     @Test
+    void ブラウザだけで動くテスト用RPは秘密を持たない公開クライアントでPKCE必須でリフレッシュトークンを出さない() {
+        // test-spa/（docs/test-rp.md §5）
+        RegisteredClient client = repository.findByClientId("spa-client");
+
+        assertThat(client.getClientSecret()).isNull();
+        assertThat(client.getClientAuthenticationMethods()).containsExactly(ClientAuthenticationMethod.NONE);
+        assertThat(client.getAuthorizationGrantTypes()).containsExactly(AuthorizationGrantType.AUTHORIZATION_CODE);
+        assertThat(client.getClientSettings().isRequireProofKey()).isTrue();
+        assertThat(client.getClientSettings().isRequireAuthorizationConsent()).isTrue();
+        assertThat(client.getRedirectUris()).containsExactly("http://127.0.0.1:9100/callback");
+        assertThat(client.getPostLogoutRedirectUris()).containsExactly("http://127.0.0.1:9100/");
+    }
+
+    @Test
     void シークレットは平文で保存しない() {
         RegisteredClient client = repository.findByClientId("oidc-client");
 

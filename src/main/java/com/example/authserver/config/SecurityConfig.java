@@ -62,6 +62,8 @@ public class SecurityConfig {
                 .providerConfigurationEndpoint((provider) -> provider
                     .providerConfigurationCustomizer((m) -> m.claim("authorization_response_iss_parameter_supported", true))));
         http
+            // ブラウザだけで動くテスト用 RP（SPA）が呼ぶ窓口にだけ CORS を許す（BrowserClientCors・docs/test-rp.md §5）
+            .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))
             // Redirect to the login page when not authenticated from the
             // authorization endpoint
             .exceptionHandling((exceptions) -> exceptions
@@ -88,6 +90,9 @@ public class SecurityConfig {
             log.warn("Passkeys will not work: the issuer host is an IP address, which browsers reject as a WebAuthn RP ID. Use a domain name such as localhost");
         }
         http
+            // トークンの窓口は POST だけを上のチェーンが受けるので、ブラウザの事前確認（OPTIONS /oauth2/token）はこちらに来る。
+            // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）
+            .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))
             .authorizeHttpRequests((authorize) -> authorize
                 .requestMatchers(
                     SecurityConstants.LOGIN_URL, 

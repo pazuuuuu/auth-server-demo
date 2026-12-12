@@ -98,7 +98,39 @@ public class AuthorizationServerConfig {
                             .build())
                     .build();
             repository.save(oidcClient);
+            repository.save(spaClient(repository.findByClientId(SPA_CLIENT_ID)));
         };
+    }
+
+    /** ブラウザだけで動く手元のテスト用 RP（test-spa/・docs/test-rp.md §5）。 */
+    static final String SPA_CLIENT_ID = "spa-client";
+
+    /** そのテスト用 RP の origin。CORS もこの origin にだけ許す（BrowserClientCors）。 */
+    static final String SPA_ORIGIN = "http://127.0.0.1:9100";
+
+    /**
+     * 公開クライアント（秘密を持てないブラウザのアプリ）。PKCE が無ければコードを出さず交換もしない（RFC 9700 §2.1.1）。
+     * リフレッシュトークンは出さない（グラントに入れない。Spring Authorization Server も公開クライアントには出さない）。
+     * 期限が切れたら、認可サーバにログインが残っていればパスワードを聞かれずにログインし直せる。
+     */
+    static RegisteredClient spaClient(RegisteredClient existing) {
+        String id = existing != null ? existing.getId() : UUID.randomUUID().toString();
+        return RegisteredClient.withId(id)
+                .clientId(SPA_CLIENT_ID)
+                .clientAuthenticationMethod(ClientAuthenticationMethod.NONE)
+                .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
+                .redirectUri(SPA_ORIGIN + "/callback")
+                .postLogoutRedirectUri(SPA_ORIGIN + "/")
+                .scope(OidcScopes.OPENID)
+                .scope(OidcScopes.PROFILE)
+                .clientSettings(ClientSettings.builder()
+                        .requireAuthorizationConsent(true)
+                        .requireProofKey(true)
+                        .build())
+                .tokenSettings(TokenSettings.builder()
+                        .reuseRefreshTokens(false)
+                        .build())
+                .build();
     }
 
     static final int MIN_CLIENT_SECRET_LENGTH = 32;
