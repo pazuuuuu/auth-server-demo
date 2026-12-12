@@ -6,6 +6,7 @@ import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointR
 import org.springframework.boot.actuate.health.HealthEndpoint;
 import org.springframework.boot.actuate.metrics.export.prometheus.PrometheusScrapeEndpoint;
 import org.springframework.context.annotation.Bean;
+import org.springframework.security.oauth2.server.authorization.settings.AuthorizationServerSettings;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
@@ -74,8 +75,10 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
-    public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http)
-            throws Exception {
+    public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http,
+            AuthorizationServerSettings authorizationServerSettings) throws Exception {
+        // パスキーの RP ID・origin は issuer から作る（docs/harness.md §7.10）
+        WebAuthnRelyingParty relyingParty = WebAuthnRelyingParty.fromIssuer(authorizationServerSettings.getIssuer());
         http
             .authorizeHttpRequests((authorize) -> authorize
                 .requestMatchers(
@@ -99,9 +102,9 @@ public class SecurityConfig {
             )
             .webAuthn(webAuthn -> webAuthn
                 .rpName(SecurityConstants.RP_NAME)
-                .rpId(SecurityConstants.RP_ID)
-                .allowedOrigins(SecurityConstants.ALLOWED_ORIGIN)
-            ); // Enable WebAuthn with explicit RP settings
+                .rpId(relyingParty.id())
+                .allowedOrigins(relyingParty.origin())
+            );
 
         return http.build();
     }
