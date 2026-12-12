@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <title>テスト用 RP</title>
+    <style>
+        body { font-family: sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
+        table { border-collapse: collapse; width: 100%; margin-bottom: 1.5rem; }
+        th, td { border: 1px solid #ccc; padding: .3rem .5rem; text-align: left; vertical-align: top; word-break: break-all; }
+        th { background: #f4f4f4; width: 12rem; }
+        .button { display: inline-block; padding: .5rem 1rem; background: #0060df; color: #fff; text-decoration: none; border: 0; border-radius: 4px; cursor: pointer; font-size: 1rem; }
+    </style>
+</head>
+<body>
+<h1>テスト用 RP</h1>
+<p>認可サーバ（<code>docs/test-rp.md</code>）のログインを、手元のブラウザで試すための RP です。</p>
+
+<div th:if="${idTokenClaims == null}">
+    <p>ログインしていません。</p>
+    <a class="button" id="login" th:href="@{/oauth2/authorization/oidc-client}">認可サーバでログインする</a>
+</div>
+
+<div th:if="${idTokenClaims != null}">
+    <form th:action="@{/logout}" method="post">
+        <button class="button" id="logout" type="submit">ログアウト（認可サーバからも）</button>
+    </form>
+
+    <h2>ID トークンの claim</h2>
+    <table id="id-token">
+        <tr th:each="claim : ${idTokenClaims}">
+            <th th:text="${claim.key}"></th>
+            <td th:text="${claim.value}"></td>
+        </tr>
+    </table>
+
+    <h2>userinfo の claim</h2>
+    <table id="userinfo">
+        <tr th:each="claim : ${userInfoClaims}">
+            <th th:text="${claim.key}"></th>
+            <td th:text="${claim.value}"></td>
+        </tr>
+    </table>
+
+    <h2>アクセストークン</h2>
+    <table id="access-token">
+        <tr><th>scope</th><td th:text="${accessTokenScopes}"></td></tr>
+        <tr><th>期限</th><td th:text="${accessTokenExpiresAt}"></td></tr>
+        <tr><th>リフレッシュトークン</th><td th:text="${hasRefreshToken} ? 'あり' : 'なし'"></td></tr>
+    </table>
+</div>
+</body>
+</html>

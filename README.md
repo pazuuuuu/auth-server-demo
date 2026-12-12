@@ -76,6 +76,9 @@ You can use [OIDC Debugger](https://oidcdebugger.com/) to test the authenticatio
 - **PKCE**: `S256` (required — the client is registered with `requireProofKey(true)`)
 - **Client secret**: the value of `OIDC_CLIENT_SECRET`
 
+### Test RP (browser)
+A small relying party in [`test-rp/`](test-rp/) lets you try the login flow from the RP side in your browser: start this server, then `OIDC_CLIENT_SECRET=… ./mvnw -f test-rp/pom.xml spring-boot:run`, and open `http://127.0.0.1:9000`. See [`docs/test-rp.md`](docs/test-rp.md) (in Japanese).
+
 ### Passkey (WebAuthn)
 1. Run with the `dev` profile and log in as `user` with the password you set in `DEMO_USER_PASSWORD` (see `.env.example`; the demo user is created only in the `dev` profile).
 2. On the Welcome page, click **Register Passkey**.

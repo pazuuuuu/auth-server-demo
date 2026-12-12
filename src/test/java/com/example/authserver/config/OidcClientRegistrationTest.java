@@ -46,6 +46,15 @@ class OidcClientRegistrationTest {
     }
 
     @Test
+    void 手元のテスト用RPの戻り先を登録している() {
+        // test-rp/ が使う redirect_uri とログアウト後の戻り先（docs/test-rp.md）
+        RegisteredClient client = repository.findByClientId("oidc-client");
+
+        assertThat(client.getRedirectUris()).contains("http://127.0.0.1:9000/login/oauth2/code/oidc-client");
+        assertThat(client.getPostLogoutRedirectUris()).contains("http://127.0.0.1:9000/");
+    }
+
+    @Test
     void シークレットは平文で保存しない() {
         RegisteredClient client = repository.findByClientId("oidc-client");
 

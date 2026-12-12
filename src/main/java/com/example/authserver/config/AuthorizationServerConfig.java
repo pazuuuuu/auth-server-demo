@@ -82,7 +82,10 @@ public class AuthorizationServerConfig {
                     .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
                     .redirectUri("http://127.0.0.1:8080/login/oauth2/code/oidc-client")
                     .redirectUri("https://oidcdebugger.com/debug")
+                    // 手元のテスト用 RP（test-rp/・docs/test-rp.md）
+                    .redirectUri("http://127.0.0.1:9000/login/oauth2/code/oidc-client")
                     .postLogoutRedirectUri("http://127.0.0.1:8080/")
+                    .postLogoutRedirectUri("http://127.0.0.1:9000/")
                     .scope(OidcScopes.OPENID)
                     .scope(OidcScopes.PROFILE)
                     .scope("mobile_access")

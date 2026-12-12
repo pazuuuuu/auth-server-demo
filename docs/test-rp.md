@@ -1,0 +1,59 @@
+# テスト用 RP（test-rp/）
+
+v0.1（2026-12-12）。認可サーバを**手元のブラウザで RP の側から試す**ための小さなアプリ。機能を直したときに、ログインの一連の流れが動くかを人の目で確かめる場所にもする。本番では動かさない。
+
+## 1. 判断（2026-12-12 利用者）
+
+| 問い | 案 | 決定 | 理由 |
+|---|---|---|---|
+| Q1 テスト用 RP の形 | A サーバー側でトークンを持つ RP（Spring Boot の oauth2-client・機密クライアント）／B ブラウザだけで動く SPA（公開クライアント・PKCE）／C oidcdebugger.com を使い続ける | **まず A。ゆくゆく B も足す** | A は実際の RP に多い形で、トークンや秘密がブラウザに出ない（ブラウザ向けアプリでは BFF の考え方が勧められている）。今の `oidc-client`（シークレット＋PKCE）をそのまま使える。A と B の両方があれば、機能を直したときの試し場になる |
+| Q2 どこで動かすか | A 手元だけ／B インターネットに公開 | **A** | すぐ始められ、費用がかからない。公開は後から足せる |
+
+実装の判断（戻せる）：
+
+| 問い | 決定 | 理由 |
+|---|---|---|
+| 置き場所 | `test-rp/` に別の Maven プロジェクト（認可サーバの `pom.xml` はそのまま） | マルチモジュールに組み替えるより変更が小さい。CI の `build` ジョブで `./mvnw -f test-rp/pom.xml verify` を流す |
+| 待ち受け | `http://127.0.0.1:9000`（`server.address=127.0.0.1`） | redirect_uri は loopback の IP にする決まり（RFC 8252 §8.3・規約 `oauth/redirect-uri-https`）。認可サーバ（`dev` の issuer は `http://localhost:8080`）とはホストが違うので、cookie（セッション）も混ざらない |
+| PKCE | 機密クライアントでも付ける（`OAuth2AuthorizationRequestCustomizers.withPkce()`） | 認可サーバ側が必須にしている（`requireProofKey`・RFC 9700 §2.1.1）。Spring は既定では公開クライアントにしか付けない |
+| ログアウト | 認可サーバのログアウト（OIDC RP-Initiated Logout・`/connect/logout`）まで行い、`http://127.0.0.1:9000/` へ戻す | RP だけのログアウトだと、次のログインでパスワードを聞かれず、ログインを試し直せない |
+| 画面に出すもの | ID トークン・userinfo の claim、アクセストークンの scope と期限、リフレッシュトークンの有無。**トークンの値そのものは出さない** | 試すのに要るのは中身。値を画面に出すと、画面の共有やスクリーンショットで漏れる |
+| 認可サーバの登録 | デモのクライアント `oidc-client` に、redirect_uri `http://127.0.0.1:9000/login/oauth2/code/oidc-client` とログアウト後の戻り先 `http://127.0.0.1:9000/` を足す | クライアントを増やさない（B を足すときに公開クライアントを別に登録する） |
+
+## 2. 動かし方
+
+1. 認可サーバを `dev` で起動する（README の手順。`DEMO_USER_PASSWORD` を設定するとデモ利用者 `user` ができる）
+   - PostgreSQL なしで試すとき（テストの H2 を使う。再起動すると中身は消える）：
+     ```bash
+     DEMO_USER_PASSWORD=… OIDC_CLIENT_SECRET=… ./mvnw spring-boot:run \
+       -Dspring-boot.run.useTestClasspath=true -Dspring-boot.run.profiles=dev \
+       "-Dspring-boot.run.arguments=--spring.datasource.url=jdbc:h2:mem:authserver;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH --spring.datasource.username=sa --spring.datasource.password= --spring.datasource.driver-class-name=org.h2.Driver"
+     ```
+2. テスト用 RP を起動する（認可サーバのディスカバリを起動のときに読むので、認可サーバの後）。シークレットは認可サーバと同じ値
+   ```bash
+   OIDC_CLIENT_SECRET=… ./mvnw -f test-rp/pom.xml spring-boot:run
+   ```
+3. ブラウザで **`http://127.0.0.1:9000`** を開く（`localhost:9000` ではない）→「認可サーバでログインする」→ `user` でログイン → 同意 → claim が出る →「ログアウト」で認可サーバからもログアウトし、トップに戻る
+
+認可サーバの issuer を変えたときは `AUTH_ISSUER` で渡す（既定 `http://localhost:8080`）。
+
+## 3. 確かめたこと（v0.1）
+
+- `TestRpTest`（5件。認可サーバは動かさず、クライアントの登録をテストの中で作る）：認可要求に PKCE（S256）・nonce・state を付ける／未ログインならログインの入口だけ／ほかの画面はログインを求める／ログインしていれば claim を出し、トークンの値は出さない／ログアウトは認可サーバの `/connect/logout` に `id_token_hint` と戻り先を付けて送る
+- `OidcClientRegistrationTest#手元のテスト用RPの戻り先を登録している`
+- わざと破って確かめた：PKCE を付けない／ログアウトを RP だけにする／認可サーバの登録から戻り先を消す → どれも狙ったテストが落ちる
+- 実ブラウザ（Playwright・Chromium）で、ログイン → 同意 → claim の表示 → ログアウト（認可サーバからも）→ もう一度ログインするとパスワードを聞かれる、まで通した
+
+### 見つけた不具合：パスワードでログインした利用者がトークンを受け取れなかった
+
+テスト用 RP で初めて本物のパスワードのログインから通したところ、同意を送った時点で 500 になった。
+
+- 原因：ログインした利用者（自前の JPA の entity `com.example.authserver.data.User`）が認可の保存（`oauth2_authorization` の JSON）に入り、読み直すときに「allowlist に無い型」で失敗していた（パスキーの利用者で起きていたもの＝docs/harness.md §7.8 と同じ種類）
+- 直し：`JpaUserDetailsService` が Spring の `User` を返すようにした（読める型。ログインの後にパスワードを消すので、保存にパスワードのハッシュも残らない）
+- テストが見逃していた理由：他のテストは `user("…")`（Spring の User）でログインしたことにしていて、DB の利用者を通っていなかった。`PasswordLoginAuthorizationTest` で、フォームのログイン → 同意 → 認可コード → トークン、と保存にハッシュが残らないことを見る（直す前は同じエラーで落ちることを確かめた）
+
+## 4. 残り
+
+- B：ブラウザだけで動く SPA（公開クライアント・PKCE）。公開クライアントの登録・トークンエンドポイントの CORS・ブラウザでのトークンの置き場所を決めてから
+- 実ブラウザでの通しを CI で自動にする（今は手で Playwright を流した）
+- 認可サーバを PostgreSQL なしで動かす手順を短くする（今は上の長いコマンド）

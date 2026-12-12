@@ -13,6 +13,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 
 - `docs/harness.md` — ハーネス（ガイドとセンサー）の設計・規約の洗い出し・判断表
 - `docs/rfc-conformance.md` — RFC・OpenID Connect の要件と、それを確かめるテスト・規約の対応表
+- `docs/test-rp.md` — 手元のテスト用 RP（`test-rp/`）の判断・動かし方・確かめたこと（v0.1＝サーバー側でトークンを持つ RP。ゆくゆく SPA も足す。2026-12-12 利用者判断）
 - `docs/SLO.md` — SLI・SLO・エラーバジェットの運用ルール（v0.3＝計測とアラートを実装・値は仮）。判断：2026-10-17 案A（docs から）→ §7 署名鍵は環境変数の PEM・パスキーは 6.4 のまま自作 → §6 管理用エンドポイントは別ポート・SLO の定義は Sloth で生成。SLO の値を変えるときは `monitoring/sloth/authserver.yml` を直して `monitoring/generate.sh`
 
 ## 技術スタック
@@ -23,7 +24,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 | フレームワーク | Spring Boot 3.4・Spring Security・Spring Authorization Server・Thymeleaf | |
 | DB | PostgreSQL（Supabase）。テストは H2（`src/test/resources/application.properties`） | 資格情報は環境変数（`.env.example`）。**`.env` はコミットしない**。表は `schema.sql` で作り、Hibernate は `validate` だけ |
 | プロファイル | 既定＝本番向け／`dev`＝DEBUG ログ・デモ利用者・再設定リンクをログに出す | 開発向けの設定は `application-dev.properties` へ（既定に置くと `config/prod-defaults` で落ちる） |
-| ビルド | Maven Wrapper（`./mvnw verify`） | CI も同じコマンド |
+| ビルド | Maven Wrapper（`./mvnw verify`）。テスト用 RP は `./mvnw -f test-rp/pom.xml verify` | CI も同じコマンド |
 | 計測 | Actuator・Micrometer（Prometheus）・Sloth・promtool | `/actuator/prometheus` は管理用ポート（8081）だけ。外に出さない。SLO のルールは生成物（`monitoring/`）で、CI の `slo-rules` ジョブが食い違いを落とす |
 
 ## ハーネス（ガイドとセンサー）
