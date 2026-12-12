@@ -42,6 +42,14 @@ final class AuthRules {
                     + "|csrf\\s*\\(\\s*\\w*Configurer\\s*::\\s*disable"
                     + "|csrf\\s*\\(\\s*\\(?\\s*\\w+\\s*\\)?\\s*->\\s*\\w+\\s*\\.\\s*disable\\s*\\("
                     + "|ignoringRequestMatchers\\s*\\(");
+    // クリックジャッキングの守り（X-Frame-Options）を外す書き方。headers 全体を外す・既定の見出しをまとめて外すのも同じ。
+    // 複数行は csrf と同じくつないで当てる（1つの違反を2行で数えないよう、当たったらつないだ範囲は飛ばす）
+    private static final String LAMBDA_DISABLE = "\\(?\\s*(?:[\\w.<>]+\\s+)?\\w+\\s*\\)?\\s*->\\s*\\{?\\s*\\w+\\s*\\.\\s*disable\\s*\\(";
+    private static final Pattern FRAME_OFF = Pattern.compile(
+            "(frameOptions|headers)\\s*\\(\\s*[\\w.]*Config\\w*\\s*::\\s*disable"
+                    + "|(frameOptions|headers)\\s*\\(\\s*" + LAMBDA_DISABLE
+                    + "|(frameOptions|headers)\\s*\\(\\s*\\)\\s*\\.\\s*disable\\s*\\("
+                    + "|defaultsDisabled\\s*\\(");
     private static final Pattern IMPORT = Pattern.compile("^import\\s+com\\.example\\.authserver\\.(\\w+)\\.");
     private static final Pattern DDL = Pattern.compile("^spring\\.jpa\\.hibernate\\.ddl-auto\\s*=\\s*(update|create|create-drop)\\s*$");
     private static final Pattern SHOW_SQL = Pattern.compile("^spring\\.jpa\\.show-sql\\s*=\\s*true\\s*$");
@@ -57,6 +65,7 @@ final class AuthRules {
     /** src/main/java の1ファイル。{@code layer} は com.example.authserver の直下のパッケージ名（ルート直下なら ""）。 */
     static void checkJava(Path file, List<String> lines, String layer, Violations v) {
         boolean buildsClient = false;
+        int frameHitUntil = -1;
         int firstClientLine = 0;
         String firstClientRaw = null;
         boolean pkce = false;
@@ -116,6 +125,16 @@ final class AuthRules {
                     || CSRF_OFF.matcher(code).find()) {
                 v.add(file, n, raw, "web/csrf-disable", "CSRF を無効化／一部の経路を除外している",
                         "フォームは th:action で送れば CSRF トークンが自動で入る。どうしても除外するなら理由を rules:allow に書く", DOC);
+            }
+            if (i > frameHitUntil && (code.contains("frameOptions") || code.contains("headers") || code.contains("defaultsDisabled"))) {
+                Matcher fm = FRAME_OFF.matcher(joinUntil(lines, i, null, 4));
+                if (fm.find()) {
+                    // 報告と抑止は、当たった文字列の終わりがある行（1つの違反を1件・本当の行に）。次はその行の後から探す
+                    int k = lineAt(lines, i, fm.end() - 1);
+                    frameHitUntil = k;
+                    v.add(file, k + 1, lines.get(k), "web/frame-options-disable", "X-Frame-Options（枠に入れさせない守り）を外している",
+                            "外さない（Spring Security の既定は DENY）。同じサイトの枠だけ許すなら frameOptions(f -> f.sameOrigin())。ログイン・同意の画面を他のサイトの枠に入れさせない（RFC 6749 §10.13）", DOC);
+                }
             }
             Matcher im = IMPORT.matcher(t);
             if (im.find()) {
@@ -212,6 +231,18 @@ final class AuthRules {
     }
 
     /** i 行目から、{@code end} を含む行まで（end が null なら max 行まで）をコメントを落としてつなぐ。 */
+    /** {@link #joinUntil}（end なし）でつないだ文字列の {@code offset} 文字目が、どの行から来たか。 */
+    static int lineAt(List<String> lines, int i, int offset) {
+        int pos = 0;
+        for (int k = i; k < lines.size(); k++) {
+            pos += stripLineComment(lines.get(k)).length() + 1;
+            if (offset < pos) {
+                return k;
+            }
+        }
+        return lines.size() - 1;
+    }
+
     static String joinUntil(List<String> lines, int i, String end, int max) {
         StringBuilder sb = new StringBuilder();
         for (int k = i; k < lines.size() && k < i + max; k++) {

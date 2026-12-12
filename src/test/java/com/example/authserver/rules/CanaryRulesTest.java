@@ -45,6 +45,15 @@ class CanaryRulesTest {
                 Arguments.of("web/csrf-disable", "", "http.csrf(CsrfConfigurer::disable);"),
                 Arguments.of("oauth/redirect-uri-https", "", ".redirectUri(\"http://127.0.0.1.attacker.example/cb\")"),
                 Arguments.of("oauth/redirect-uri-https", "", ".redirectUri(\"http://127.0.0.1@evil.example/cb\")"),
+                Arguments.of("web/frame-options-disable", "", ".headers(h -> h.frameOptions(f -> f.disable()))"),
+                Arguments.of("web/frame-options-disable", "", ".headers((headers) -> headers.frameOptions(HeadersConfigurer.FrameOptionsConfig::disable))"),
+                Arguments.of("web/frame-options-disable", "", "http.headers(AbstractHttpConfigurer::disable);"),
+                Arguments.of("web/frame-options-disable", "", "http.headers(h -> h.disable());"),
+                Arguments.of("web/frame-options-disable", "", "http.headers().frameOptions().disable();"),
+                Arguments.of("web/frame-options-disable", "", "http.headers().disable();"),
+                Arguments.of("web/frame-options-disable", "", ".headers(h -> h.defaultsDisabled())"),
+                Arguments.of("web/frame-options-disable", "", ".headers(h -> h.frameOptions(f -> { f.disable(); }))"),
+                Arguments.of("web/frame-options-disable", "", ".frameOptions((HeadersConfigurer<HttpSecurity>.FrameOptionsConfig f) -> f.disable())"),
                 Arguments.of("arch/layer", "data", "import com.example.authserver.web.LoginController;"),
                 Arguments.of("arch/layer", "service", "import com.example.authserver.web.LoginController;"),
                 Arguments.of("rules/allow-needs-reason", "", "System.out.println(\"x\"); // rules:allow log/stdout"));
@@ -68,6 +77,9 @@ class CanaryRulesTest {
                 Arguments.of("", " * System.out in javadoc {noop}"),
                 Arguments.of("", "System.out.println(\"x\"); // rules:allow log/stdout カナリアの見本"),
                 Arguments.of("", "http.csrf(Customizer.withDefaults());"),
+                Arguments.of("", ".headers(h -> h.frameOptions(f -> f.sameOrigin()))"),
+                Arguments.of("", ".headers(h -> h.cacheControl(c -> c.disable()))"),
+                Arguments.of("", ".headers(h -> h.contentSecurityPolicy(c -> c.policyDirectives(\"frame-ancestors 'none'\")))"),
                 Arguments.of("", ".authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)"),
                 Arguments.of("", ".redirectUri(\"http://[::1]:8080/cb\")"),
                 Arguments.of("web", "import com.example.authserver.service.PasswordResetTokenService;"),
@@ -145,9 +157,37 @@ class CanaryRulesTest {
         assertThat(v.ruleIds()).isEmpty();
     }
 
+    @Test
+    void 抑止は当たった行だけに効き下の本物の違反は隠さない() {
+        Violations v = new Violations("canary", false);
+        AuthRules.checkJava(JAVA_FILE, Arrays.asList(
+                ".headers(h -> h.defaultsDisabled() // rules:allow web/frame-options-disable 見出しを1つずつ足し直す",
+                "    .contentTypeOptions(Customizer.withDefaults())",
+                "    .frameOptions(f -> f.disable()))"), "", v);
+        assertThat(v.ruleIds()).containsExactly("web/frame-options-disable");
+    }
+
+    @Test
+    void 違反は当たった文字列の終わりの行で報告する() {
+        Violations v = new Violations("canary", false);
+        AuthRules.checkJava(JAVA_FILE, Arrays.asList(
+                ".headers(h -> h.frameOptions(f -> f.sameOrigin()) // rules:allow web/frame-options-disable 正しい行には要らない抑止",
+                "    .contentTypeOptions(c -> c.disable()))",
+                ".frameOptions(f -> f.disable())"), "", v);
+        assertThat(v.ruleIds()).containsExactly("web/frame-options-disable");
+    }
+
+    @Test
+    void 複数行の1つの違反は1件に数える() {
+        Violations v = new Violations("canary", false);
+        AuthRules.checkJava(JAVA_FILE, Arrays.asList(".headers(headers -> headers", "    .frameOptions(frame -> frame", "        .disable()))"), "", v);
+        assertThat(v.ruleIds()).containsExactly("web/frame-options-disable");
+    }
+
     static Stream<Arguments> 複数行にまたがる違反() {
         return Stream.of(
                 Arguments.of("web/csrf-disable", Arrays.asList("http.csrf(c -> c", "    .disable());")),
+                Arguments.of("web/frame-options-disable", Arrays.asList(".headers(headers -> headers", "    .frameOptions(frame -> frame", "        .disable()))")),
                 Arguments.of("log/sensitive", Arrays.asList("log.info(\"reset link {}\",", "    resetLink);")));
     }
 

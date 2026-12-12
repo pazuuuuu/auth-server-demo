@@ -15,7 +15,7 @@ python3 -m unittest discover -s .claude/hooks/tests   # フック（.claude/hook
 python3 .claude/hooks/harness_events.py pre-pr   # 落ちて直したものを記録へ（直してやり直すたびに流す）
 ```
 
-- 規約テスト（`AuthRulesTest`・`CanaryRulesTest`）と Spring のテストまで回る（約30秒・Docker 不要・DB は H2）
+- 規約テスト（`AuthRulesTest`・`CanaryRulesTest`・`RfcConformanceRulesTest`）と Spring のテストまで回る（約30秒・Docker 不要・DB は H2）
 - 落ちたら直してから次へ。**テストを消す・`@Disabled` にする・`rules:allow` を理由なしで書く、で緑にしない**
 - 規約テストの違反は `target/surefire-reports/*RulesTest.txt` に直し方つきで出る
 - ルールを足した・変えたなら、`CanaryRulesTest` に「当たるべき見本」と「当たってはいけない見本」を足す

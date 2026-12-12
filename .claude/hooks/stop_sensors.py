@@ -2,7 +2,7 @@
 """Stop フック：ターンを終える前に、計算系のセンサー（コンパイル＋規約テスト）を流す（docs/harness.md §2）。
 
 - src/・pom.xml に「未コミットの変更」か「main に無いコミット」があるときだけ動く（docs だけの変更では動かない）。
-- 走らせるのは `./mvnw test -Dtest=*RulesTest`：コンパイルし、規約センサー（AuthRulesTest・CanaryRulesTest）を流す。
+- 走らせるのは `./mvnw test -Dtest=*RulesTest`：コンパイルし、規約センサー（AuthRulesTest・CanaryRulesTest・RfcConformanceRulesTest）を流す。
   全体の `./mvnw verify` は PR 前（/pre-pr）と CI で回す。
 - 落ちたら exit 2 で違反の一覧を返す＝エージェントはターンを終えずにそのまま直す（ループが閉じる）。
 - 同じ変更で一度通ったら、変更が増えるまで再実行しない（target/harness/last-ok に指紋）。
