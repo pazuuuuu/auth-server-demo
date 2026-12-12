@@ -120,6 +120,25 @@ class AuthorizationCodeFlowTest {
     }
 
     @Test
+    void loopbackのIPのredirect_uriはポートだけ違っても通しパスやホストが違えば通さない() throws Exception {
+        // RFC 8252 §7.3：loopback の IP の redirect_uri は、ポートを問わずに照合する（手元のアプリは空いているポートを使うため）。
+        // 登録は http://127.0.0.1:8080/login/oauth2/code/oidc-client。手元のテスト用 RP（9000 番。docs/test-rp.md）もこれで通る
+        for (String ok : new String[] {"http://127.0.0.1:9000/login/oauth2/code/oidc-client",
+                "http://127.0.0.1:54321/login/oauth2/code/oidc-client"}) {
+            // scope が openid だけなので同意を省き、その redirect_uri へ認可コードを返す
+            MvcResult result = mvc.perform(withPkce(authorize(ok))).andReturn();
+            assertThat(result.getResponse().getStatus()).as(ok).isEqualTo(302);
+            assertThat(result.getResponse().getHeader("Location")).as(ok).startsWith(ok + "?code=");
+        }
+        for (String bad : new String[] {"http://127.0.0.1:9000/login/oauth2/code/other",
+                "http://localhost:9000/login/oauth2/code/oidc-client", "http://127.0.0.2:9000/login/oauth2/code/oidc-client"}) {
+            MvcResult result = mvc.perform(withPkce(authorize(bad))).andReturn();
+            assertThat(result.getResponse().getStatus()).as(bad).isEqualTo(400);
+            assertThat(result.getResponse().getHeader("Location")).as(bad).isNull();
+        }
+    }
+
+    @Test
     void implicitのresponse_type_tokenではトークンを出さない() throws Exception {
         MvcResult result = mvc.perform(withPkce(get("/oauth2/authorize").with(user("carol"))
                 .queryParam("response_type", "token").queryParam("client_id", CLIENT_ID).queryParam("scope", "openid")

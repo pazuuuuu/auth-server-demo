@@ -11,6 +11,7 @@ description: auth-server-demo で PR を作る直前に回すチェック。全�
 
 ```bash
 ./mvnw -B -ntp clean verify
+./mvnw -B -ntp -f test-rp/pom.xml clean verify   # 手元のテスト用 RP（docs/test-rp.md）。規約テストと Stop フックの外なので、ここと CI で流す
 python3 -m unittest discover -s .claude/hooks/tests   # フック（.claude/hooks/）そのもののテスト。数秒
 python3 .claude/hooks/harness_events.py pre-pr   # 落ちて直したものを記録へ（直してやり直すたびに流す）
 ```

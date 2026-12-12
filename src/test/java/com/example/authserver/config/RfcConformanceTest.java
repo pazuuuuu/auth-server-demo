@@ -394,6 +394,27 @@ class RfcConformanceTest {
         }
     }
 
+    // --- RP-Initiated Logout（OpenID Connect RP-Initiated Logout 1.0 §2・§3） ---
+
+    @Test
+    void ログアウト後の戻り先は登録したものと完全一致のときだけ転送する() throws Exception {
+        String idToken = body(mvc.perform(tokenRequest(code(null)).with(httpBasic(CLIENT_ID, SECRET))).andReturn())
+                .path("id_token").asText();
+
+        MvcResult ok = mvc.perform(get("/connect/logout").queryParam("id_token_hint", idToken)
+                .queryParam("post_logout_redirect_uri", "http://127.0.0.1:9000/").queryParam("state", "s")).andReturn();
+        assertThat(ok.getResponse().getHeader("Location")).as("status=%s", ok.getResponse().getStatus())
+                .isEqualTo("http://127.0.0.1:9000/?state=s");
+
+        // 登録の無い戻り先（別のサイト・別のポート・パスの足し込み）へは転送しない。ログアウトの戻り先は loopback でもポートを問わない例外が無い
+        for (String bad : new String[] {"https://evil.example/", "http://127.0.0.1:9001/", "http://127.0.0.1:9000/evil"}) {
+            MvcResult result = mvc.perform(get("/connect/logout").queryParam("id_token_hint", idToken)
+                    .queryParam("post_logout_redirect_uri", bad)).andReturn();
+            assertThat(result.getResponse().getStatus()).as(bad).isEqualTo(400);
+            assertThat(result.getResponse().getHeader("Location")).as(bad).isNull();
+        }
+    }
+
     // --- 補助 ---
 
     /** Spring Authorization Server は認可要求のパラメータをクエリ文字列からだけ読むので queryParam で渡す。 */
