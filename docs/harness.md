@@ -338,7 +338,8 @@
 | 大文字のスキーム・ホスト | A 起動しない（`requireValidIssuer`）／B パスキーの側で小文字にする | **A**（実装の判断。戻せる） | ブラウザが送る origin と RP ID は小文字。B だと `iss` は大文字のままで食い違いが残る |
 
 - テスト：`WebAuthnRelyingPartyTest`（作り方の6例・IP アドレスの見分け・ログインと登録のオプションの RP ID が設定した issuer のホスト＝テストでは `localhost`・`SecurityConfig` が作ったものを渡していること＝字面）、`WebAuthnRelyingPartyIssuerTest`（issuer を `https://auth.example.test` にすると RP ID がそれになる＝定数の `localhost` に戻すと落ちる）、`OidcClientRegistrationTest` に大文字の issuer
-- わざと破って確かめた：RP ID に定数を渡す／既定のポートを origin に残す／IPv6 の角括弧を外さない → どれも `WebAuthnRelyingPartyTest` が落ちる
+- わざと破って確かめた：RP ID に定数を渡す／既定のポートを origin に残す／IPv6 の角括弧を外さない → どれも `WebAuthnRelyingPartyTest` が落ちる。（`harness-reviewer` の指摘で直した後）RP ID を定数の `localhost` に戻す／origin に RP ID を渡す／IPv6 を IP アドレスと見ない／大文字を確かめない → どれも落ちる
+- `harness-reviewer`（1周目）：🔴1件（`.env.example` にパスキーのことが無い）と🟡3件（IP アドレスの RP ID・`localhost` の定数に戻しても origin の渡し方を壊しても落ちない・大文字のホスト）を直した。IP アドレスの件は、指摘を受けて Chromium で確かめてから直した
 - 見張っていないこと：origin がフィルタで本当に比べられるかは、振る舞いでは確かめていない（署名つきの attestation が要る）。作り方は単体のテスト、渡し方は字面のテストで見ている
 - 既存の環境への影響：`dev` は `http://localhost:8080` で開く（README の手順も戻した）。`dev` で `127.0.0.1` に登録したパスキーは、もともと Chrome では作れなかった。本番は今までパスキーが使えなかったので、引き継ぐものは無い。**issuer のホストを後から変えると、登録済みのパスキーは使えなくなる**（RP ID が変わるため。README に書いた）
 
