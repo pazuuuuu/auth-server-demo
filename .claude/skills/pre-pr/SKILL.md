@@ -12,6 +12,7 @@ description: auth-server-demo で PR を作る直前に回すチェック。全�
 ```bash
 ./mvnw -B -ntp clean verify
 ./mvnw -B -ntp -f test-rp/pom.xml clean verify   # 手元のテスト用 RP（docs/test-rp.md）。規約テストと Stop フックの外なので、ここと CI で流す
+(cd test-spa && npm ci && npm test && npm run build)   # ブラウザだけで動くテスト用 RP（docs/test-rp.md §5）。同じく規約テストと Stop フックの外
 python3 -m unittest discover -s .claude/hooks/tests   # フック（.claude/hooks/）そのもののテスト。数秒
 python3 .claude/hooks/harness_events.py pre-pr   # 落ちて直したものを記録へ（直してやり直すたびに流す）
 ```
@@ -29,7 +30,7 @@ python3 .claude/hooks/harness_events.py pre-pr   # 落ちて直したものを�
 ```bash
 R=target/harness/review; rm -rf $R; mkdir -p $R/base
 git fetch -q origin main
-git diff origin/main...HEAD > $R/branch.diff
+git diff origin/main...HEAD -- . ':!test-spa/package-lock.json' > $R/branch.diff   # ロックファイルは長いだけなので除く（依存は package.json で見る）
 git diff HEAD > $R/uncommitted.diff
 git status --short > $R/status.txt
 git log --format='%h %s' origin/main..HEAD > $R/log.txt

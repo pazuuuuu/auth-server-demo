@@ -110,7 +110,7 @@ public class AuthorizationServerConfig {
 
     /**
      * 公開クライアント（秘密を持てないブラウザのアプリ）。PKCE が無ければコードを出さず交換もしない（RFC 9700 §2.1.1）。
-     * リフレッシュトークンは出さない（グラントに入れない。Spring Authorization Server も公開クライアントには出さない）。
+     * リフレッシュトークンは出さない＝グラントに入れない（入れると公開クライアントにも出る。PublicClientFlowTest で確かめた）。
      * 期限が切れたら、認可サーバにログインが残っていればパスワードを聞かれずにログインし直せる。
      */
     static RegisteredClient spaClient(RegisteredClient existing) {
