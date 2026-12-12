@@ -222,6 +222,13 @@
 
 わざと破って確かめたこと（コードの二度使い・implicit・password・scope・期限切れは Spring 側の振る舞いで、このリポジトリに壊せる1行は無い）：`requireProofKey(false)`・`reuseRefreshTokens(true)`・`sessionFixation().none()`・既定のチェーンで `csrf().disable()`・`redirectUri` に `https://oidcdebugger.com/debug/evil` を足す、のそれぞれで、狙ったテストが1件ずつ落ちる。
 
+- 判断（PR #15・2026-12-12 利用者判断）：
+
+  | 問い | 案 | 決定 | 理由 |
+  |---|---|---|---|
+  | Q1 認可の応答に `iss` を付ける変更を残すか | A 残す／B 外して表を「未」に戻す | **A** | 複数の認可サーバを使うクライアントの mix-up を防げる。知らない引数は無視されるので今のクライアントは壊れない。代償：Spring の版を上げるとき、`IssuerAuthorizationResponse` と既定の応答を見比べる |
+  | Q2 本番で issuer を固定するか | A 環境変数で固定する（別の PR）／B 今のまま要求のスキーム・Host から決める | **A** | プロキシの背後でも `https` のまま、ホスト名が複数あっても `iss`・メタデータ・ID トークンが同じになる（RFC 9207 §2.4）。代償：本番の設定が1つ増える＝§7.9 |
+
 - 書き方の注意：Spring Authorization Server は認可要求のパラメータを**クエリ文字列からだけ**読む。MockMvc では `param` でなく `queryParam` で渡す（`param` だと `response_type` が無いとして 400）
 - クライアントの認証が無い要求は `400 invalid_request`、シークレット違いは `401 invalid_client` になる（どちらもトークンは出さない）。テストは状態コードを固定せず「トークンを出さない・コードを使い切らない」を見る
 - 段階2の残り（直すかどうかを観点ごとに決めてから足す。v0.8 の `harness-reviewer` の指摘を含む）：
