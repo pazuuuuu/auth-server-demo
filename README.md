@@ -77,7 +77,7 @@ You can use [OIDC Debugger](https://oidcdebugger.com/) to test the authenticatio
 - **Client secret**: the value of `OIDC_CLIENT_SECRET`
 
 ### Test RP (browser)
-A small relying party in [`test-rp/`](test-rp/) lets you try the login flow from the RP side in your browser: start this server, then `OIDC_CLIENT_SECRET=… ./mvnw -f test-rp/pom.xml spring-boot:run`, and open `http://127.0.0.1:9000`. See [`docs/test-rp.md`](docs/test-rp.md) (in Japanese).
+A small relying party in [`test-rp/`](test-rp/) lets you try the login flow from the RP side in your browser: start this server, then `OIDC_CLIENT_SECRET=… ./mvnw -f test-rp/pom.xml spring-boot:run`, and open `http://127.0.0.1:9000`. If this server's issuer is not `http://localhost:8080`, pass it to the test RP as `AUTH_ISSUER` (not `APP_ISSUER`, which is this server's own setting). See [`docs/test-rp.md`](docs/test-rp.md) (in Japanese).
 
 ### Passkey (WebAuthn)
 1. Run with the `dev` profile and log in as `user` with the password you set in `DEMO_USER_PASSWORD` (see `.env.example`; the demo user is created only in the `dev` profile).

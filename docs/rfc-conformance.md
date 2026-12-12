@@ -1,6 +1,6 @@
 # RFC・OpenID Connect への適合（要件 → 確かめるもの）
 
-v0.4（2026-12-12。issuer の大文字を拒む＝docs/harness.md §7.10）← v0.3（2026-12-12。issuer を設定で固定＝docs/harness.md §7.9）← v0.2（2026-12-12。未の6件をテストにした＝docs/harness.md §7.8）← v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件（と、RFC より強くしたこのサーバの方針）と、それを**何で確かめているか**の対応表。
+v0.5（2026-12-12。loopback の redirect_uri の例外・RP-Initiated Logout の行・本物のパスワードのログインのテスト＝docs/test-rp.md）← v0.4（2026-12-12。issuer の大文字を拒む＝docs/harness.md §7.10）← v0.3（2026-12-12。issuer を設定で固定＝docs/harness.md §7.9）← v0.2（2026-12-12。未の6件をテストにした＝docs/harness.md §7.8）← v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件（と、RFC より強くしたこのサーバの方針）と、それを**何で確かめているか**の対応表。
 「RFC に沿っているか」を人の記憶やレビューだけに頼らず、表の行ごとにテストか規約（`docs/harness.md` §3.1）を結び付ける。
 
 - 表の「確かめるもの」に書いたテスト（`クラス名#メソッド名`）と規約のルールID は、`RfcConformanceRulesTest` が実在するかを毎回確かめる（テストの名前を変えた・消したのに表が古いまま、を落とす。ルールID `docs/rfc-trace`）
@@ -24,13 +24,14 @@ v0.4（2026-12-12。issuer の大文字を拒む＝docs/harness.md §7.10）← 
 | `pkce-required` | RFC 9700 §2.1.1・RFC 7636 | 認可コードの要求に `code_challenge` を付ける（RFC 9700 は公開クライアントで必須、機密クライアントでは推奨）。**方針**：機密クライアントも必須 | テスト | `AuthorizationCodeFlowTest#PKCEのcode_challengeが無ければ認可コードを出さない`・`OidcClientRegistrationTest#PKCE必須でリフレッシュトークンを使い回さない`・`oauth/pkce-required` |
 | `pkce-s256` | RFC 9700 §2.1.1・RFC 7636 §4.2 | `S256` を使う（RFC 9700 は `S256` を推奨）。**方針**：`plain` は受け付けない | テスト | `AuthorizationCodeFlowTest#PKCEのplainでは認可コードを出さない`・`RfcConformanceTest#ディスカバリの発行者と各エンドポイントは同じ発行者の下にありcodeとS256だけを示す` |
 | `pkce-verifier` | RFC 7636 §4.6 | `code_verifier` が無い・合わないなら交換しない | テスト | `AuthorizationCodeFlowTest#code_verifierが無ければ交換しない`・`AuthorizationCodeFlowTest#違うcode_verifierでは交換しない`・`AuthorizationCodeFlowTest#正しいcode_verifierなら交換できる` |
-| `redirect-exact` | RFC 9700 §4.1.3・RFC 6749 §3.1.2 | `redirect_uri` は登録したものと完全一致だけ。違えば転送しない | テスト | `AuthorizationCodeFlowTest#登録の無いredirect_uriへは転送しない` |
+| `redirect-exact` | RFC 9700 §4.1.3・RFC 6749 §3.1.2・RFC 8252 §7.3 | `redirect_uri` は登録したものと完全一致だけ。違えば転送しない。**例外**：loopback の IP（`127.0.0.1`・`[::1]`）の登録は、ポートだけを問わずに照合する（RFC 8252 §7.3。手元のアプリは空いているポートを使うため） | テスト | `AuthorizationCodeFlowTest#登録の無いredirect_uriへは転送しない`・`AuthorizationCodeFlowTest#loopbackのIPのredirect_uriはポートだけ違っても通しパスやホストが違えば通さない` |
 | `redirect-https` | RFC 8252 §7.3・RFC 9700 §4.1 | loopback の転送先は `localhost` でなく IP で書く（RFC 8252 §7.3）。RFC 8252 は独自スキーム（§7.1）も認める。**方針**：登録する `redirect_uri` は https か loopback の IP だけ（ワイルドカード不可） | 規約 | `oauth/redirect-uri-https` |
 | `no-implicit` | RFC 9700 §2.1.2 | implicit（`response_type=token`）でトークンを出さない | テスト | `AuthorizationCodeFlowTest#implicitのresponse_type_tokenではトークンを出さない`・`oauth/implicit-password-grant` |
 | `auth-state` | RFC 6749 §4.1.2 | 認可コードの応答に、認可要求の `state` をそのまま返す | テスト | `RfcConformanceTest#認可コードの応答には認可要求のstateをそのまま返す` |
 | `auth-error-state` | RFC 6749 §4.1.2.1 | 登録済みの `redirect_uri` へ返すエラーにも `state` を付け、コードは出さない | テスト | `RfcConformanceTest#登録済みのredirect_uriへのエラーはstateを付けて返し認可コードを出さない` |
 | `auth-iss` | RFC 9207 §2・§3 | 認可の応答（コードもエラーも）に `iss` を付けて、発行者の取り違え（mix-up）を防ぐ。メタデータに `authorization_response_iss_parameter_supported` を示す | テスト | `RfcConformanceTest#認可の応答とエラーには発行者のissを付けメタデータでも示す` |
-| `consent` | RFC 6749 §10.2・§4.1.2.1 | 同意が要るクライアントでは、利用者の同意なしにコードを出さない。同意しなければ `access_denied` を返す | テスト | `RfcConformanceTest#同意の前には認可コードを出さず同意したら出す`・`RfcConformanceTest#同意しなければ認可コードを出さずaccess_deniedをstateを付けて返す` |
+| `consent` | RFC 6749 §10.2・§4.1.2.1 | 同意が要るクライアントでは、利用者の同意なしにコードを出さない。同意しなければ `access_denied` を返す | テスト | `RfcConformanceTest#同意の前には認可コードを出さず同意したら出す`・`RfcConformanceTest#同意しなければ認可コードを出さずaccess_deniedをstateを付けて返す`・`PasswordLoginAuthorizationTest#パスワードでログインした利用者は同意してトークンを受け取れ保存に資格情報を残さない` |
+| `rp-logout` | OpenID Connect RP-Initiated Logout 1.0 §2・§3 | ログアウト後の戻り先（`post_logout_redirect_uri`）は、`id_token_hint` のクライアントに登録したものと完全一致のときだけ転送する（loopback でもポートを問わない例外は無い）。`state` はそのまま返す | テスト | `RfcConformanceTest#ログアウト後の戻り先は登録したものと完全一致のときだけ転送する` |
 | `code-once` | RFC 6749 §4.1.2 | 認可コードは一度だけ。二度目が来たら、そのコードで出したトークンも取り消す | テスト | `AuthorizationCodeFlowTest#認可コードは一度しか使えず二度目が来たら出したトークンも無効にする` |
 | `code-expiry` | RFC 6749 §4.1.2 | 認可コードの寿命は短くし（最長10分を推奨）、期限切れでは交換しない | テスト | `AuthorizationCodeFlowTest#期限切れの認可コードでは交換しない`・`RfcConformanceTest#認可コードの寿命は10分以内` |
 | `code-redirect-match` | RFC 6749 §4.1.3 | トークン要求の `redirect_uri` が認可要求と違えば交換しない | テスト | `AuthorizationCodeFlowTest#トークン要求のredirect_uriが認可要求と違えば交換しない` |

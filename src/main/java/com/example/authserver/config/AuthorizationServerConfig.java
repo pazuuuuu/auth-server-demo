@@ -82,9 +82,9 @@ public class AuthorizationServerConfig {
                     .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
                     .redirectUri("http://127.0.0.1:8080/login/oauth2/code/oidc-client")
                     .redirectUri("https://oidcdebugger.com/debug")
-                    // 手元のテスト用 RP（test-rp/・docs/test-rp.md）
-                    .redirectUri("http://127.0.0.1:9000/login/oauth2/code/oidc-client")
                     .postLogoutRedirectUri("http://127.0.0.1:8080/")
+                    // 手元のテスト用 RP（test-rp/・docs/test-rp.md）のログアウト後の戻り先。こちらは完全一致で照合する。
+                    // redirect_uri は上の 127.0.0.1:8080 の登録で通る（loopback の IP はポートを問わない＝RFC 8252 §7.3）
                     .postLogoutRedirectUri("http://127.0.0.1:9000/")
                     .scope(OidcScopes.OPENID)
                     .scope(OidcScopes.PROFILE)

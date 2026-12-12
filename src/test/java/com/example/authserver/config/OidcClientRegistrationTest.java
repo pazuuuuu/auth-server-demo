@@ -50,7 +50,8 @@ class OidcClientRegistrationTest {
         // test-rp/ が使う redirect_uri とログアウト後の戻り先（docs/test-rp.md）
         RegisteredClient client = repository.findByClientId("oidc-client");
 
-        assertThat(client.getRedirectUris()).contains("http://127.0.0.1:9000/login/oauth2/code/oidc-client");
+        // redirect_uri は 127.0.0.1:8080 の登録でポートを問わずに通る（AuthorizationCodeFlowTest の loopback のテスト）
+        assertThat(client.getRedirectUris()).contains("http://127.0.0.1:8080/login/oauth2/code/oidc-client");
         assertThat(client.getPostLogoutRedirectUris()).contains("http://127.0.0.1:9000/");
     }
 

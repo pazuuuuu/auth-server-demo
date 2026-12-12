@@ -3,6 +3,7 @@ package com.example.testrp;
 import java.net.URI;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,17 +16,17 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
-import org.springframework.security.oauth2.core.oidc.OidcIdToken;
+import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.util.MultiValueMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oauth2Client;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -92,13 +93,30 @@ class TestRpTest {
 
     @Test
     void ログインしていればIDトークンのclaimを見せトークンの値は出さない() throws Exception {
-        OidcIdToken idToken = new OidcIdToken("id-token-value-must-not-be-shown", Instant.now(), Instant.now().plusSeconds(300),
-                Map.of("sub", "user", "iss", AS, "acr", "urn:test"));
-        mvc.perform(get("/").with(oidcLogin().clientRegistration(registration()).idToken(t -> t.claims(c -> c.putAll(idToken.getClaims())))))
-                .andExpect(status().isOk())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"id-token\"")))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("urn:test")))
-                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("id-token-value-must-not-be-shown"))));
+        Instant now = Instant.now();
+        OAuth2AccessToken accessToken = new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER,
+                "access-token-value-must-not-be-shown", now, now.plusSeconds(300), Set.of("openid", "profile"));
+        String html = mvc.perform(get("/me").with(oidcLogin().clientRegistration(registration())
+                        .idToken(t -> t.tokenValue("id-token-value-must-not-be-shown").claim("acr", "urn:test")))
+                        // oidcLogin() はアクセストークンを差し替えられないので、同じクライアントの認可を oauth2Client() で上書きする
+                        .with(oauth2Client().clientRegistration(registration()).accessToken(accessToken)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("id=\"id-token\"", "urn:test", "profile")
+                .doesNotContain("id-token-value-must-not-be-shown", "access-token-value-must-not-be-shown");
+    }
+
+    @Test
+    void ログインしていればトップから結果の画面へ送る() throws Exception {
+        mvc.perform(get("/").with(oidcLogin().clientRegistration(registration())))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl("/me"));
+    }
+
+    @Test
+    void CSRFトークンの無いログアウトはログアウトさせず認可サーバへも送らない() throws Exception {
+        mvc.perform(post("/logout").with(oidcLogin().clientRegistration(registration())))
+                .andExpect(status().isForbidden());
     }
 
     @Test
