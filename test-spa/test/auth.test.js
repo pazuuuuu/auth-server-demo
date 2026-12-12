@@ -78,7 +78,8 @@ describe("nonce", () => {
       const request = await new OidcClient(oidcSettings()).createSigninRequest({ nonce: "sent-nonce" });
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
         access_token: "at", token_type: "Bearer", expires_in: 300, scope: "openid profile",
-        id_token: fakeJwt({ iss: ISSUER, aud: "spa-client", sub: "user", exp: NOW + 60, nonce: idTokenNonce }),
+        // exp は今の時刻から作る（ライブラリが将来 exp を見るようになっても、日付で落ちて nonce と読み違えないように）
+        id_token: fakeJwt({ iss: ISSUER, aud: "spa-client", sub: "user", exp: Math.floor(Date.now() / 1000) + 300, nonce: idTokenNonce }),
       }), { status: 200, headers: { "Content-Type": "application/json" } })));
       return createUserManager(oidcSettings())
         .signinRedirectCallback(`${ORIGIN}/callback?code=c&state=${request.state.id}&iss=${encodeURIComponent(ISSUER)}`);
