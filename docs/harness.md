@@ -334,7 +334,7 @@
 | どう作るか | `WebAuthnRelyingParty.fromIssuer`：RP ID＝issuer のホスト（ポートなし。IPv6 は角括弧を外す）、origin＝issuer のスキーム・ホスト・ポート（既定のポート 443・80 は書かない＝ブラウザが送る origin の形） | — | issuer は起動のときにパスなしと確かめ済み（§7.9）なので、origin は issuer そのものになる。値の元は確かめ済みの `AuthorizationServerSettings` から取る（設定を2度読まない） |
 
 - テスト：`WebAuthnRelyingPartyTest`（作り方の6例と、ログイン・登録のオプションの RP ID が設定した issuer のホスト＝テストでは `localhost`）
-- わざと破って確かめた：MUTATIONS_PLACEHOLDER
+- わざと破って確かめた：RP ID に定数を渡す／既定のポートを origin に残す／IPv6 の角括弧を外さない → どれも `WebAuthnRelyingPartyTest` が落ちる
 - 見張っていないこと：origin をフィルタに渡しているかは、テストで確かめていない（確かめるには登録の応答＝署名つきの attestation を作る必要がある）。作り方そのものは単体のテストで見ている
 - 既存の環境への影響：`dev` の issuer（`http://127.0.0.1:8080`）では今までと同じ値になる（登録済みのパスキーはそのまま使える）。本番は今までパスキーが使えなかったので、引き継ぐものは無い。**issuer のホストを後から変えると、登録済みのパスキーは使えなくなる**（RP ID が変わるため。README に書いた）
 
