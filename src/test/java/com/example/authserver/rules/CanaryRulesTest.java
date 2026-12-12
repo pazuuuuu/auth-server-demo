@@ -158,6 +158,26 @@ class CanaryRulesTest {
     }
 
     @Test
+    void 抑止は当たった行だけに効き下の本物の違反は隠さない() {
+        Violations v = new Violations("canary", false);
+        AuthRules.checkJava(JAVA_FILE, Arrays.asList(
+                ".headers(h -> h.defaultsDisabled() // rules:allow web/frame-options-disable 見出しを1つずつ足し直す",
+                "    .contentTypeOptions(Customizer.withDefaults())",
+                "    .frameOptions(f -> f.disable()))"), "", v);
+        assertThat(v.ruleIds()).containsExactly("web/frame-options-disable");
+    }
+
+    @Test
+    void 違反は当たった文字列の終わりの行で報告する() {
+        Violations v = new Violations("canary", false);
+        AuthRules.checkJava(JAVA_FILE, Arrays.asList(
+                ".headers(h -> h.frameOptions(f -> f.sameOrigin()) // rules:allow web/frame-options-disable 正しい行には要らない抑止",
+                "    .contentTypeOptions(c -> c.disable()))",
+                ".frameOptions(f -> f.disable())"), "", v);
+        assertThat(v.ruleIds()).containsExactly("web/frame-options-disable");
+    }
+
+    @Test
     void 複数行の1つの違反は1件に数える() {
         Violations v = new Violations("canary", false);
         AuthRules.checkJava(JAVA_FILE, Arrays.asList(".headers(headers -> headers", "    .frameOptions(frame -> frame", "        .disable()))"), "", v);

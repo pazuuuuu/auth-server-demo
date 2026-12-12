@@ -43,7 +43,7 @@ class RfcConformanceRulesTest {
     /** 同じ単純名のテストクラスが2つあるときの印（どちらのメソッドか決められない）。 */
     static final String AMBIGUOUS = "\u0000ambiguous";
     /**
-     * 表の行の数の下限（ラチェット）。表の決まりは「行を消さずに扱いを変える」なので、減ったら落とす。行を足したら上げる。
+     * 表の行の数（ラチェット）。表の決まりは「行を消さずに扱いを変える」なので、減ったら落とす。増えても落として、ここを上げさせる（上げ忘れた行が守られない、を防ぐ）。
      */
     static final int MIN_ROWS = 31;
 
@@ -60,8 +60,8 @@ class RfcConformanceRulesTest {
         int rows = check(DOC, Files.readAllLines(DOC, StandardCharsets.UTF_8), sources::get, rules, v);
 
         v.assertNone();
-        assertThat(rows).as("対応表の行が %d 行より減った（見出し「## 対応表」が変わった？行を消した？）。"
-                + "行は消さずに扱いを変える。行を足したら MIN_ROWS を上げる", MIN_ROWS).isGreaterThanOrEqualTo(MIN_ROWS);
+        assertThat(rows).as("対応表の行が %d 行でない。減ったなら：行は消さずに扱いを変える（見出し「## 対応表」が変わった？）。"
+                + "増やしたなら：MIN_ROWS を %d に上げる（下限を今の行数に追いつかせる）", MIN_ROWS, rows).isEqualTo(MIN_ROWS);
     }
 
     /**
@@ -132,6 +132,9 @@ class RfcConformanceRulesTest {
                         }
                     }
                 } else if (RULE_REF.matcher(ref).matches()) {
+                    if (NEEDS_REASON.contains(status) && !rules.contains("\"" + ref + "\"")) {
+                        continue;   // 未・対象外の理由に書いた経路など（oauth2/authorize）。実在する規約だけを「指した」とみなす
+                    }
                     anyRule = true;
                     if (!rules.contains("\"" + ref + "\"")) {
                         v.add(doc, n, raw, RULE, "規約のルールID が無い（" + ref + "）",
@@ -168,18 +171,42 @@ class RfcConformanceRulesTest {
             if (!t.contains("void " + name + "(") || t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")) {
                 continue;
             }
-            for (int k = i - 1; k >= 0; k--) {
-                String a = lines[k].trim();
-                if (!a.startsWith("@")) {
-                    break;
-                }
-                if (a.startsWith("@Disabled")) {
-                    return "止められている（@Disabled）";
-                }
+            // 注釈は同じ行の前と、上に続く @ の行
+            StringBuilder annotations = new StringBuilder(t.substring(0, t.indexOf("void " + name + "(")));
+            for (int k = i - 1; k >= 0 && lines[k].trim().startsWith("@"); k--) {
+                annotations.append(' ').append(lines[k].trim());
+            }
+            if (annotations.indexOf("@Disabled") >= 0) {
+                return "止められている（@Disabled）";
+            }
+            if (!annotations.toString().matches("(?s).*@(Test|ParameterizedTest|RepeatedTest|TestFactory)\\b.*")) {
+                return "テストでない（@Test が無い）";
+            }
+            if (classDisabled(lines, i)) {
+                return "止められている（クラスに @Disabled）";
             }
             return null;
         }
         return "無い";
+    }
+
+    /** {@code line} より上で最後に宣言したクラスの、すぐ上の注釈に @Disabled があるか。 */
+    private static boolean classDisabled(String[] lines, int line) {
+        for (int k = line - 1; k >= 0; k--) {
+            String t = lines[k].trim();
+            if (t.matches("(?:@\\S+\\s+)*(?:(?:public|protected|private|static|final|abstract)\\s+)*class\\s+\\w+.*")) {
+                if (t.contains("@Disabled")) {
+                    return true;
+                }
+                for (int a = k - 1; a >= 0 && lines[a].trim().startsWith("@"); a--) {
+                    if (lines[a].trim().startsWith("@Disabled")) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+        return false;
     }
 
     private static String readQuietly(Path p) {
@@ -193,7 +220,9 @@ class RfcConformanceRulesTest {
     // --- カナリア（わざと壊した表で当たるか。記録はしない） ---
 
     private static final Map<String, String> SOURCES = Map.of(
-            "FooTest", "    @Test\n    void 守る() {}\n\n    @Disabled(\"x\")\n    @Test\n    void 止めた() {}\n\n    // void 消した() {}\n",
+            "FooTest", "class FooTest {\n    @Test\n    void 守る() {}\n\n    @Disabled(\"x\")\n    @Test\n    void 止めた() {}\n\n    // void 消した() {}\n"
+                    + "    @Disabled @Test void 同じ行で止めた() {}\n    void ただのメソッド() {}\n}\n",
+            "OffTest", "@Disabled(\"x\")\nclass OffTest {\n    @Test\n    void 守る() {}\n}\n",
             "DupTest", AMBIGUOUS);
     private static final String RULES_SOURCE = "v.add(file, n, raw, \"web/csrf-disable\", ...";
 
@@ -211,7 +240,8 @@ class RfcConformanceRulesTest {
                 "| `a` | RFC 1 | x | テスト | `FooTest#守る`・`web/csrf-disable` |",
                 "| `b` | RFC 1 | x | 規約 | `web/csrf-disable` |",
                 "| `c` | RFC 1 | x | 未 | テストが無い。次の PR で足す |",
-                "| `d` | RFC 1 | x | 対象外 | 使っていない機能 |")).isEmpty();
+                "| `d` | RFC 1 | x | 対象外 | 使っていない機能 |",
+                "| `e` | RFC 1 | x | 未 | 経路 `oauth2/authorize` のテストがまだ無い |")).isEmpty();
     }
 
     @Test
@@ -224,6 +254,9 @@ class RfcConformanceRulesTest {
         assertThat(hits("| `a` | RFC 1 | x | テスト | `DupTest#守る` |")).containsExactly(RULE);        // 同じ単純名のクラスが2つ
         assertThat(hits("| `a` | RFC 1 | x | テスト | `FooTest#守る`・`FooTest.守る` |")).containsExactly(RULE); // 読めない参照
         assertThat(hits("| `a` | RFC 1 | x | 規約 | `oauth2/x9` |")).isEmpty();                         // 数字を含むルールID も読む
+        assertThat(hits("| `a` | RFC 1 | x | テスト | `FooTest#同じ行で止めた` |")).containsExactly(RULE); // 同じ行の @Disabled
+        assertThat(hits("| `a` | RFC 1 | x | テスト | `FooTest#ただのメソッド` |")).containsExactly(RULE); // @Test が無い
+        assertThat(hits("| `a` | RFC 1 | x | テスト | `OffTest#守る` |")).containsExactly(RULE);        // クラスに @Disabled
     }
 
     @Test

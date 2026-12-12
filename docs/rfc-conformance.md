@@ -6,7 +6,7 @@ v0.1（2026-12-12）。このサーバが守る RFC・OpenID Connect の要件�
 - 表の「確かめるもの」に書いたテスト（`クラス名#メソッド名`）と規約のルールID は、`RfcConformanceRulesTest` が実在するかを毎回確かめる（テストの名前を変えた・消したのに表が古いまま、を落とす。ルールID `docs/rfc-trace`）
 - 要件を足す・扱いを変えるときは、この表に行を足す（消さずに「扱い」を変える）。エンドポイント・トークン・クライアントの設定を変える差分では、`harness-reviewer` が観点 `review/rfc-conformance` で表との食い違いを見る（`docs/harness.md` §3.2）
 - 要件の言い回しは要約。正確な文言は各 RFC を見る。RFC が推奨（SHOULD・RECOMMENDED）にとどめているのを、このサーバの方針（`CLAUDE.md`）で必須にしている行は「**方針**：」と分けて書く
-- 行は消さない（扱いを変える）。行の数が減ると `RfcConformanceRulesTest` が落ちる（行を足したら下限 `MIN_ROWS` を上げる）
+- 行は消さない（扱いを変える）。行の数が `RfcConformanceRulesTest` の `MIN_ROWS` と違うと落ちる（減ったら消した行を戻す。足したら `MIN_ROWS` を上げる）
 
 ## 扱い
 

@@ -126,11 +126,15 @@ final class AuthRules {
                 v.add(file, n, raw, "web/csrf-disable", "CSRF を無効化／一部の経路を除外している",
                         "フォームは th:action で送れば CSRF トークンが自動で入る。どうしても除外するなら理由を rules:allow に書く", DOC);
             }
-            if (i > frameHitUntil && (code.contains("frameOptions") || code.contains("headers") || code.contains("defaultsDisabled"))
-                    && FRAME_OFF.matcher(joinUntil(lines, i, null, 4)).find()) {
-                frameHitUntil = i + 3;
-                v.add(file, n, raw, "web/frame-options-disable", "X-Frame-Options（枠に入れさせない守り）を外している",
-                        "外さない（Spring Security の既定は DENY）。同じサイトの枠だけ許すなら frameOptions(f -> f.sameOrigin())。ログイン・同意の画面を他のサイトの枠に入れさせない（RFC 6749 §10.13）", DOC);
+            if (i > frameHitUntil && (code.contains("frameOptions") || code.contains("headers") || code.contains("defaultsDisabled"))) {
+                Matcher fm = FRAME_OFF.matcher(joinUntil(lines, i, null, 4));
+                if (fm.find()) {
+                    // 報告と抑止は、当たった文字列の終わりがある行（1つの違反を1件・本当の行に）。次はその行の後から探す
+                    int k = lineAt(lines, i, fm.end() - 1);
+                    frameHitUntil = k;
+                    v.add(file, k + 1, lines.get(k), "web/frame-options-disable", "X-Frame-Options（枠に入れさせない守り）を外している",
+                            "外さない（Spring Security の既定は DENY）。同じサイトの枠だけ許すなら frameOptions(f -> f.sameOrigin())。ログイン・同意の画面を他のサイトの枠に入れさせない（RFC 6749 §10.13）", DOC);
+                }
             }
             Matcher im = IMPORT.matcher(t);
             if (im.find()) {
@@ -227,6 +231,18 @@ final class AuthRules {
     }
 
     /** i 行目から、{@code end} を含む行まで（end が null なら max 行まで）をコメントを落としてつなぐ。 */
+    /** {@link #joinUntil}（end なし）でつないだ文字列の {@code offset} 文字目が、どの行から来たか。 */
+    static int lineAt(List<String> lines, int i, int offset) {
+        int pos = 0;
+        for (int k = i; k < lines.size(); k++) {
+            pos += stripLineComment(lines.get(k)).length() + 1;
+            if (offset < pos) {
+                return k;
+            }
+        }
+        return lines.size() - 1;
+    }
+
     static String joinUntil(List<String> lines, int i, String end, int max) {
         StringBuilder sb = new StringBuilder();
         for (int k = i; k < lines.size() && k < i + max; k++) {

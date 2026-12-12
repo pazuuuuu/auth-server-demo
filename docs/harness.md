@@ -70,7 +70,7 @@
 | `config/management-exposure` | （v0.6）既定・`dev` 以外の properties で、actuator の公開は `health`・`prometheus` だけ。health の `show-details`・`show-components` は `never` | env・beans・heapdump 等から資格情報や内部情報が出る（`docs/SLO.md` §6.1） | 0 | プロパティ |
 | `config/management-port` | （v0.6）既定の `application.properties` に `management.server.port` を書く（actuator を利用者向けのポートに出さない）。実行時も、管理用ポートが無い・同じなら起動しない（`MetricsConfig`） | 同上 | 0 | プロパティ（ファイル単位） |
 | `web/frame-options-disable` | （v0.11）`X-Frame-Options`（`headers`・`frameOptions`）を外さない。`headers` 全体を外す・`defaultsDisabled()` も同じ（`defaultsDisabled()` の後で `frameOptions` を足し直すなら `rules:allow` と理由）。同じサイトの枠だけ許すなら `sameOrigin()` | RFC 6749 §10.13（ログイン・同意の画面のクリックジャッキング） | 0 | 文字列 |
-| `docs/rfc-trace` | （v0.11）`docs/rfc-conformance.md` の対応表の各行が、実在して止められていない（`@Disabled` でない）テスト（`クラス名#メソッド名`）か規約のルールID を指す。「テスト」「規約」の行に読めない参照を書かない。扱いが「未」「対象外」なら理由を書く。行の数は下限（ラチェット）より減らさない | 「RFC に沿っている」と書いた根拠が、テストの改名・削除で黙って消えないように（§7.7） | 0 | 文書（`RfcConformanceRulesTest`。名前が `*RulesTest` なので Stop フックでも流れる） |
+| `docs/rfc-trace` | （v0.11）`docs/rfc-conformance.md` の対応表の各行が、実在して止められていない（`@Disabled` でない）テスト（`クラス名#メソッド名`）か規約のルールID を指す。「テスト」「規約」の行に読めない参照を書かない。扱いが「未」「対象外」なら理由を書く。行の数は `MIN_ROWS` と一致させる（減ったら落ちる。増えたら `MIN_ROWS` を上げさせる＝ラチェット）。`@Test` の無いメソッド・クラスに `@Disabled` も止めたテストとみなす。「未」「対象外」の理由に書いた経路（`oauth2/authorize` 等）は規約とみなさない | 「RFC に沿っている」と書いた根拠が、テストの改名・削除で黙って消えないように（§7.7） | 0 | 文書（`RfcConformanceRulesTest`。名前が `*RulesTest` なので Stop フックでも流れる） |
 | `arch/layer` | `web` → `service` → `data` の向きを守る（`data` が `web` を見ない等） | 層の分離 | 0 | ArchUnit 候補 |
 
 ### 3.2 推論系（判断が要る）→ `harness-reviewer` の観点
@@ -261,8 +261,8 @@
 |---|---|
 | `docs/rfc-conformance.md` | 要件31行。扱いは `テスト`（22）・`規約`（1）・`未`（6）・`対象外`（2）※行数は v0.11 時点 |
 | `RfcConformanceTest`（11件） | ディスカバリ（OIDC・RFC 8414 の両方で `issuer` が取りに行った URL と一致し各エンドポイントがその下・`response_types_supported` は `code` だけ・PKCE は `S256` だけ・`password`／`implicit` を示さない・ID トークンの署名に `none` を示さない）／トークン応答に `Cache-Control: no-store`・`Pragma: no-cache`・`token_type=Bearer`（RFC 6749 §5.1）／トークンエンドポイントのエラーは JSON の `error`（§5.2）／ID トークンは JWKS の鍵で署名を検証でき、`iss`＝ディスカバリの `issuer`・`aud`＝クライアントだけ・`sub`・`iat`・`exp`・認可要求の `nonce` を持ち、`nonce` が無い要求では入れない／認可コードの応答に `state` をそのまま返し、登録済みの `redirect_uri` へのエラー（`invalid_scope`）にも `state` を付けてコードは出さない（§4.1.2・§4.1.2.1）／ログイン画面と同意画面（別のフィルタチェーン）に `X-Frame-Options`（§10.13）／認可コードの寿命は10分以内（§4.1.2）／別のクライアントに出した認可コードでは交換しない（§4.1.3。テストの中で2つ目のクライアントを登録する） |
-| 規約 `web/frame-options-disable` | §3.1。見本は `CanaryRulesTest`（当たる9・複数行1・複数行を1件に数える1・当たらない3） |
-| 規約 `docs/rfc-trace`（`RfcConformanceRulesTest`） | §3.1。見本（壊した表・`@Disabled`・コメントの中だけのメソッド・同じ名前のクラス・読めない参照で当たる、正しい表と表の外では当たらない）は同じクラスの中に置いた（表の読み方とまとめて変えるため） |
+| 規約 `web/frame-options-disable` | §3.1。見本は `CanaryRulesTest`（当たる9・複数行1・複数行を1件に数える1・抑止は当たった行だけ1・報告は当たった文字列の終わりの行1・当たらない3） |
+| 規約 `docs/rfc-trace`（`RfcConformanceRulesTest`） | §3.1。見本（壊した表・`@Disabled`（メソッド・同じ行・クラス）・`@Test` の無いメソッド・コメントの中だけのメソッド・同じ名前のクラス・読めない参照で当たる、正しい表と表の外では当たらない）は同じクラスの中に置いた（表の読み方とまとめて変えるため） |
 | 観点 `review/rfc-conformance` | §3.2 |
 
 - わざと破って確かめた：既定のチェーンに `headers(h -> h.frameOptions(f -> f.disable()))` を足す → 「ログイン画面は他のサイトの枠に入れさせない」が落ちる。認可サーバのチェーンに足す → 「同意画面は…」だけが落ちる（どちらも規約 `web/frame-options-disable` も当たる）。ID トークンの作成で `nonce` を消す・`iss` を変える・`aud` を広げる → ID トークンのテストがそれぞれ落ちる。表に載せたテストの名前を変える → `docs/rfc-trace` が落ちる
