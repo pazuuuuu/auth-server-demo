@@ -333,10 +333,14 @@
 |---|---|---|---|
 | どう作るか | `WebAuthnRelyingParty.fromIssuer`：RP ID＝issuer のホスト（ポートなし。IPv6 は角括弧を外す）、origin＝issuer のスキーム・ホスト・ポート（既定のポート 443・80 は書かない＝ブラウザが送る origin の形） | — | issuer は起動のときにパスなしと確かめ済み（§7.9）なので、origin は issuer そのものになる。値の元は確かめ済みの `AuthorizationServerSettings` から取る（設定を2度読まない） |
 
-- テスト：`WebAuthnRelyingPartyTest`（作り方の6例と、ログイン・登録のオプションの RP ID が設定した issuer のホスト＝テストでは `localhost`）
+| `dev` の issuer（§7.9 で `http://127.0.0.1:8080` にした） | A `http://localhost:8080` にする／B `127.0.0.1` のままにし、IP アドレスでは動かないと書く | **A**（実装の判断。`dev` だけで戻せる） | WebAuthn の RP ID はドメイン名だけで、IP アドレスは使えない。Chromium（Playwright・仮想の認証器）で確かめた：`http://127.0.0.1` の画面から RP ID `127.0.0.1` で作ると `SecurityError: This is an invalid domain`、`http://localhost` から `localhost` なら作れる。つまり **`dev` のパスキーは前から Chrome で動いていなかった**。デモのクライアントの `redirect_uri` は `127.0.0.1` のまま（RFC 8252 §8.3 は redirect_uri に `localhost` でなく loopback の IP を勧める。issuer のホストとは別） |
+| issuer のホストが IP アドレスのとき | A 起動のときに警告のログを出す／B 起動しない | **A**（実装の判断。戻せる） | issuer としては正しい（OIDC は動く）ので、パスキーのためだけに止めない |
+| 大文字のスキーム・ホスト | A 起動しない（`requireValidIssuer`）／B パスキーの側で小文字にする | **A**（実装の判断。戻せる） | ブラウザが送る origin と RP ID は小文字。B だと `iss` は大文字のままで食い違いが残る |
+
+- テスト：`WebAuthnRelyingPartyTest`（作り方の6例・IP アドレスの見分け・ログインと登録のオプションの RP ID が設定した issuer のホスト＝テストでは `localhost`・`SecurityConfig` が作ったものを渡していること＝字面）、`WebAuthnRelyingPartyIssuerTest`（issuer を `https://auth.example.test` にすると RP ID がそれになる＝定数の `localhost` に戻すと落ちる）、`OidcClientRegistrationTest` に大文字の issuer
 - わざと破って確かめた：RP ID に定数を渡す／既定のポートを origin に残す／IPv6 の角括弧を外さない → どれも `WebAuthnRelyingPartyTest` が落ちる
-- 見張っていないこと：origin をフィルタに渡しているかは、テストで確かめていない（確かめるには登録の応答＝署名つきの attestation を作る必要がある）。作り方そのものは単体のテストで見ている
-- 既存の環境への影響：`dev` の issuer（`http://127.0.0.1:8080`）では今までと同じ値になる（登録済みのパスキーはそのまま使える）。本番は今までパスキーが使えなかったので、引き継ぐものは無い。**issuer のホストを後から変えると、登録済みのパスキーは使えなくなる**（RP ID が変わるため。README に書いた）
+- 見張っていないこと：origin がフィルタで本当に比べられるかは、振る舞いでは確かめていない（署名つきの attestation が要る）。作り方は単体のテスト、渡し方は字面のテストで見ている
+- 既存の環境への影響：`dev` は `http://localhost:8080` で開く（README の手順も戻した）。`dev` で `127.0.0.1` に登録したパスキーは、もともと Chrome では作れなかった。本番は今までパスキーが使えなかったので、引き継ぐものは無い。**issuer のホストを後から変えると、登録済みのパスキーは使えなくなる**（RP ID が変わるため。README に書いた）
 
 ## 8. 段階3：収集ルーチンと週次レポート（v0.10・2026-12-11）
 

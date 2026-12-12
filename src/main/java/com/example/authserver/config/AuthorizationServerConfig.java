@@ -211,7 +211,7 @@ public class AuthorizationServerConfig {
 
     /**
      * RFC 8414 §2：issuer は https・クエリとフラグメントなし。
-     * 方針：利用者情報・パス（末尾の / を含む）も拒む。パスつきの issuer は、エンドポイントを根元でしか受けないこのサーバでは動かない。
+     * 方針：利用者情報・パス（末尾の / を含む）・大文字のスキームとホストも拒む（ブラウザが送る origin・パスキーの RP ID は小文字。§7.10）。パスつきの issuer は、エンドポイントを根元でしか受けないこのサーバでは動かない。
      * 例外：allowHttpLoopback（dev とテストのプロファイルだけ true）のとき、loopback（localhost・127.0.0.1・[::1]）の http を許す。
      * 拒むときのメッセージに値は入れない（利用者情報つきの値でパスワードがログに出ないように）。
      */
@@ -243,6 +243,10 @@ public class AuthorizationServerConfig {
         }
         if (uri.getRawPath() != null && !uri.getRawPath().isEmpty()) {
             return "must not contain a path or a trailing slash";
+        }
+        if (!uri.getHost().equals(uri.getHost().toLowerCase(java.util.Locale.ROOT))
+                || !uri.getScheme().equals(uri.getScheme().toLowerCase(java.util.Locale.ROOT))) {
+            return "scheme and host must be lowercase";
         }
         if ("https".equals(uri.getScheme())) {
             return null;

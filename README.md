@@ -45,7 +45,7 @@ This project demonstrates a production-ready OIDC provider implementation with a
    | `JWT_PREVIOUS_PUBLIC_KEYS` | during key rotation | public key(s) (PEM) of the previous signing key, published in the JWKS so tokens it signed stay verifiable |
    | `MANAGEMENT_PORT` | no | port for `/actuator/prometheus` and `/actuator/health` (default `8081`). Keep it private: expose it only to Prometheus, never through the public load balancer |
    | `APP_BASE_URL` | yes (outside `dev`) | public https base URL used in password reset links (defaults to `http://localhost:8080`, so set it in production even when `APP_ISSUER` is set). Outside `dev`, it is also the issuer unless `APP_ISSUER` is set; then it must be https with no path or trailing slash, or startup fails |
-   | `APP_ISSUER` | no | issuer URL (`iss` of tokens, metadata and authorization responses). Defaults to `APP_BASE_URL` (`dev`: `http://127.0.0.1:8080`). Startup fails if neither is set, or if it is not https, or has a path, a trailing slash, a query or a fragment. http is allowed only for `localhost`, `127.0.0.1` or `[::1]`, and only when `app.issuer-allow-http-loopback=true`: the `dev` profile and the tests set it; production sets it to `false` (it can be overridden by the environment variable `APP_ISSUER_ALLOW_HTTP_LOOPBACK`, so never set that in production). Clients compare it exactly, so keep the URL they already use. Its host is also the passkey RP ID, and the issuer is the allowed passkey origin |
+   | `APP_ISSUER` | no | issuer URL (`iss` of tokens, metadata and authorization responses). Defaults to `APP_BASE_URL` (`dev`: `http://localhost:8080`). Startup fails if neither is set, or if it is not https, or has a path, a trailing slash, a query, a fragment, or an uppercase scheme or host. http is allowed only for `localhost`, `127.0.0.1` or `[::1]`, and only when `app.issuer-allow-http-loopback=true`: the `dev` profile and the tests set it; production sets it to `false` (it can be overridden by the environment variable `APP_ISSUER_ALLOW_HTTP_LOOPBACK`, so never set that in production). Clients compare it exactly, so keep the URL they already use. Its host is also the passkey RP ID, and the issuer is the allowed passkey origin |
    | `SPRING_PROFILES_ACTIVE=dev` | development only | DEBUG logs, the demo user, and reset links written to the log |
    | `DEMO_USER_PASSWORD` | development only | password of the demo user `user` (dev profile) |
 
@@ -53,11 +53,11 @@ This project demonstrates a production-ready OIDC provider implementation with a
    ```bash
    ./mvnw spring-boot:run
    ```
-   The server will start at `http://127.0.0.1:8080` (use `127.0.0.1`, not `localhost`: in `dev` it is the issuer and the passkey RP ID).
+   The server will start at `http://localhost:8080` (use `localhost`, not `127.0.0.1`: in `dev` it is the issuer, and its host is the passkey RP ID; browsers reject an IP address as an RP ID).
 
 4. **Verify Installation**
-   - **Discovery Endpoint**: [http://127.0.0.1:8080/.well-known/openid-configuration](http://127.0.0.1:8080/.well-known/openid-configuration)
-   - **Login Page**: [http://127.0.0.1:8080/login](http://127.0.0.1:8080/login)
+   - **Discovery Endpoint**: [http://localhost:8080/.well-known/openid-configuration](http://localhost:8080/.well-known/openid-configuration)
+   - **Login Page**: [http://localhost:8080/login](http://localhost:8080/login)
 
 ## Testing
 
@@ -70,7 +70,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the same command on every pull 
 
 ### OIDC Flow
 You can use [OIDC Debugger](https://oidcdebugger.com/) to test the authentication flow:
-- **Authorize URI**: `http://127.0.0.1:8080/oauth2/authorize`
+- **Authorize URI**: `http://localhost:8080/oauth2/authorize`
 - **Client ID**: `oidc-client`
 - **Scope**: `openid profile mobile_access` (Add `mobile_access` to test long-lived tokens)
 - **PKCE**: `S256` (required — the client is registered with `requireProofKey(true)`)
@@ -96,7 +96,7 @@ SLIs, SLOs and the error budget policy are defined in [`docs/SLO.md`](docs/SLO.m
 - **Registration Failed**: Check server logs. Ensure the JSON payload matches the server's `RelyingPartyPublicKey` structure.
 - **Login 404**: Ensure the client is using `/webauthn/authenticate/options` (not `/login/webauthn/options`).
 - **Login 403**: Ensure the "Sign in with Passkey" button is `type="button"` to prevent form submission.
-- **Bad Origin / RP ID mismatch**: the passkey RP ID is the host of the issuer and the allowed origin is the issuer itself (`APP_ISSUER`, or `APP_BASE_URL`). Open the login page at exactly that URL (in `dev`, `http://127.0.0.1:8080`, not `localhost`). Passkeys require HTTPS outside loopback.
+- **Bad Origin / RP ID mismatch**: the passkey RP ID is the host of the issuer and the allowed origin is the issuer itself (`APP_ISSUER`, or `APP_BASE_URL`). Open the login page at exactly that URL (in `dev`, `http://localhost:8080`, not `127.0.0.1`). The host must be a domain name: browsers reject an IP address as an RP ID (the server logs a warning). Passkeys require HTTPS outside `localhost`.
 
 ## License
 MIT

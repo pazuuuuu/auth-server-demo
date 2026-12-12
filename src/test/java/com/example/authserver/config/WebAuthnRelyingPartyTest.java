@@ -2,6 +2,11 @@ package com.example.authserver.config;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -39,8 +44,26 @@ class WebAuthnRelyingPartyTest {
                 .isEqualTo(new WebAuthnRelyingParty("127.0.0.1", "http://127.0.0.1:8080"));
         assertThat(WebAuthnRelyingParty.fromIssuer("http://localhost:80"))
                 .isEqualTo(new WebAuthnRelyingParty("localhost", "http://localhost"));
+        // IP アドレスのホストでも作れるが、ブラウザは RP ID として拒む（起動のときに警告を出す）
         assertThat(WebAuthnRelyingParty.fromIssuer("http://[::1]:8080"))
                 .isEqualTo(new WebAuthnRelyingParty("::1", "http://[::1]:8080"));
+    }
+
+    @Test
+    void IPアドレスのRP_IDを見分ける() {
+        assertThat(WebAuthnRelyingParty.fromIssuer("http://127.0.0.1:8080").idIsIpAddress()).isTrue();
+        assertThat(WebAuthnRelyingParty.fromIssuer("http://[::1]:8080").idIsIpAddress()).isTrue();
+        assertThat(WebAuthnRelyingParty.fromIssuer("http://localhost:8080").idIsIpAddress()).isFalse();
+        assertThat(WebAuthnRelyingParty.fromIssuer("https://auth.example.com").idIsIpAddress()).isFalse();
+        assertThat(WebAuthnRelyingParty.fromIssuer("https://1.example.com").idIsIpAddress()).isFalse();
+    }
+
+    @Test
+    void SecurityConfigはRP_IDとoriginを作ったものから渡す() throws IOException {
+        // origin を本物で確かめるには署名つきの応答が要るので、渡し方を字面で見る（docs/harness.md §7.10）
+        String source = Files.readString(Path.of("src/main/java/com/example/authserver/config/SecurityConfig.java"), StandardCharsets.UTF_8);
+        assertThat(source).contains(".rpId(relyingParty.id())", ".allowedOrigins(relyingParty.origin())")
+                .doesNotContain(".allowedOrigins(\"", ".rpId(\"");
     }
 
     @Test

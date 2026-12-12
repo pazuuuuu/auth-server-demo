@@ -89,7 +89,8 @@ class OidcClientRegistrationTest {
         for (String bad : new String[] {null, "", "  ", "auth.example.com", "/issuer", "http://auth.example.com",
                 "https://auth.example.com/", "https://auth.example.com/tenant", "https://auth.example.com?x=1",
                 "https://auth.example.com#f", "https://user@auth.example.com", "ftp://auth.example.com",
-                "http://127.0.0.1.evil.example", "http://localhost.evil.example", "ftp://localhost"}) {
+                "http://127.0.0.1.evil.example", "http://localhost.evil.example", "ftp://localhost",
+                "https://Auth.Example.com", "HTTPS://auth.example.com"}) {
             assertThatThrownBy(() -> AuthorizationServerConfig.requireValidIssuer(bad, true))
                     .as("issuer: %s", bad).isInstanceOf(IllegalStateException.class);
         }
@@ -132,6 +133,6 @@ class OidcClientRegistrationTest {
         assertThat(main).contains("app.issuer=${APP_ISSUER:${APP_BASE_URL:}}", "app.issuer-allow-http-loopback=false")
                 .filteredOn(line -> line.startsWith("app.issuer-allow-http-loopback")).hasSize(1);
         List<String> dev = Files.readAllLines(Path.of("src/main/resources/application-dev.properties"), StandardCharsets.UTF_8);
-        assertThat(dev).contains("app.issuer=${APP_ISSUER:http://127.0.0.1:8080}", "app.issuer-allow-http-loopback=true");
+        assertThat(dev).contains("app.issuer=${APP_ISSUER:http://localhost:8080}", "app.issuer-allow-http-loopback=true");
     }
 }

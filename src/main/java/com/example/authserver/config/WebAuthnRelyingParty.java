@@ -7,7 +7,7 @@ import java.net.URI;
  * ログイン画面と issuer は同じホストにあるので、設定を issuer の1つに寄せて食い違わないようにする。
  * issuer は起動のときに形を確かめ済み（{@link AuthorizationServerConfig#requireValidIssuer}：絶対 URL・パスなし）。
  *
- * @param id     RP ID（issuer のホスト。ポートは入れない＝WebAuthn の RP ID はドメインだけ）
+ * @param id     RP ID（issuer のホスト。ポートは入れない＝WebAuthn の RP ID はドメインだけ。IP アドレスのホストでは作れるが、ブラウザが拒む）
  * @param origin 許す origin（issuer のスキーム・ホスト・ポート。既定のポートは書かない＝ブラウザが送る origin と同じ形）
  */
 public record WebAuthnRelyingParty(String id, String origin) {
@@ -21,5 +21,10 @@ public record WebAuthnRelyingParty(String id, String origin) {
                 || ("http".equals(uri.getScheme()) && port == 80);
         String origin = uri.getScheme() + "://" + host + (defaultPort ? "" : ":" + port);
         return new WebAuthnRelyingParty(id, origin);
+    }
+
+    /** RP ID が IP アドレスか。WebAuthn の RP ID はドメイン名だけで、ブラウザは IP アドレスを拒む（Chromium で確かめた。§7.10）。 */
+    public boolean idIsIpAddress() {
+        return id.contains(":") || id.matches("[0-9]+(\\.[0-9]+){3}");
     }
 }
