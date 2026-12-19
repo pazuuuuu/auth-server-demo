@@ -1,5 +1,7 @@
 package com.example.authserver.config;
 
+import java.util.List;
+
 public final class SecurityConstants {
 
     private SecurityConstants() {
@@ -28,4 +30,9 @@ public final class SecurityConstants {
     // ACR Values
     public static final String ACR_PASSWORD = "urn:oasis:names:tc:SAML:2.0:ac:classes:Password";
     public static final String ACR_PASSKEY = "urn:oasis:names:tc:SAML:2.0:ac:classes:PublicKey";
+
+    // AMR Values（RFC 8176。docs/harness.md §7.11 Q2）。pwd＝パスワード。パスキーは pop（鍵を持っていることの証明）＋user（UV で本人を確かめた）。
+    // hwk／swk（鍵が端末に閉じているか）は同期パスキーで決められないので使わない
+    public static final List<String> AMR_PASSWORD = List.of("pwd");
+    public static final List<String> AMR_PASSKEY = List.of("pop", "user");
 }

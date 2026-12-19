@@ -12,7 +12,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 設計・方針は口頭ではなく **`docs/` と本ファイルに書かれたものが正**。判断が変わったら、コードだけでなく該当ドキュメントも更新する。
 
 - `docs/harness.md` — ハーネス（ガイドとセンサー）の設計・規約の洗い出し・判断表
-- `docs/rfc-conformance.md` — RFC・OpenID Connect の要件と、それを確かめるテスト・規約の対応表
+- `docs/rfc-conformance.md` — RFC・OpenID Connect・WebAuthn の要件と、それを確かめるテスト・規約の対応表
 - `docs/test-rp.md` — 手元のテスト用 RP（`test-rp/`・`test-spa/`）の判断・動かし方・確かめたこと（v0.2＝サーバー側でトークンを持つ RP と、ブラウザだけで動く SPA。SPA は oidc-client-ts・トークンはメモリだけ。2026-12-12 利用者判断）
 - `docs/SLO.md` — SLI・SLO・エラーバジェットの運用ルール（v0.3＝計測とアラートを実装・値は仮）。判断：2026-10-17 案A（docs から）→ §7 署名鍵は環境変数の PEM・パスキーは 6.4 のまま自作 → §6 管理用エンドポイントは別ポート・SLO の定義は Sloth で生成。SLO の値を変えるときは `monitoring/sloth/authserver.yml` を直して `monitoring/generate.sh`
 
@@ -29,7 +29,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 
 ## ハーネス（ガイドとセンサー）
 
-全体像・判断の理由は `docs/harness.md`（v0.16＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA。Q1〜Q3 とも案A）。
+全体像・判断の理由は `docs/harness.md`（v0.17＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA・パスキーの検証の異常系テストと `amr`。Q1〜Q3 とも案A）。
 
 | | 計算系（決定的・速い） | 推論系（LLM の判断） |
 |---|---|---|

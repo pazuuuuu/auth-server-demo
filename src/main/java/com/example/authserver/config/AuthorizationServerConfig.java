@@ -12,6 +12,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -224,12 +226,22 @@ public class AuthorizationServerConfig {
                 if (context.getPrincipal() instanceof WebAuthnAuthentication) {
                     log.debug("ACR: passkey");
                     context.getClaims().claim("acr", SecurityConstants.ACR_PASSKEY);
+                    context.getClaims().claim("amr", amr(SecurityConstants.AMR_PASSKEY));
                 } else if (context.getPrincipal() instanceof UsernamePasswordAuthenticationToken) {
                     log.debug("ACR: password");
                     context.getClaims().claim("acr", SecurityConstants.ACR_PASSWORD);
+                    context.getClaims().claim("amr", amr(SecurityConstants.AMR_PASSWORD));
                 }
             }
         };
+    }
+
+    /**
+     * ID トークンの claim は認可の保存（oauth2_authorization の JSON）にも入り、読み戻すときに Jackson の allowlist で型を確かめる。
+     * {@code List.of} の型は allowlist に無く、リフレッシュ・userinfo・取り消しが読み戻しで落ちる（docs/harness.md §7.11）ので ArrayList にする。
+     */
+    private static List<String> amr(List<String> values) {
+        return new ArrayList<>(values);
     }
 
     /**

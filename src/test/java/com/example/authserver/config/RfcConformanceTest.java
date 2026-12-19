@@ -375,6 +375,27 @@ class RfcConformanceTest {
         assertThat(decoder().decode(tokens.path("id_token").asText()).getClaimAsString("acr")).isEqualTo(SecurityConstants.ACR_PASSKEY);
     }
 
+    // --- amr（OpenID Connect Core 1.0 §2・RFC 8176。docs/harness.md §7.11 Q2） ---
+    // 値は定数でなく文字で書く（アプリが判定に使う値なので、定数ごと変えたら落ちるようにする）
+
+    @Test
+    void amrはパスワードでログインしたらpwdを示す() throws Exception {
+        JsonNode tokens = body(mvc.perform(tokenRequest(code(null)).with(httpBasic(CLIENT_ID, SECRET))).andReturn());
+
+        assertThat(decoder().decode(tokens.path("id_token").asText()).getClaimAsStringList("amr")).containsExactly("pwd");
+    }
+
+    @Test
+    void amrはパスキーでログインしたらpopとuserを示す() throws Exception {
+        WebAuthnAuthentication passkey = new WebAuthnAuthentication(ImmutablePublicKeyCredentialUserEntity.builder()
+                .name("carol").id(Bytes.random()).displayName("carol").build(), AuthorityUtils.createAuthorityList("ROLE_USER"));
+        MultiValueMap<String, String> params = redirectParams(mvc.perform(withPkce(authorize("openid", null)).with(authentication(passkey))).andReturn());
+
+        JsonNode tokens = body(mvc.perform(tokenRequest(params.getFirst("code")).with(httpBasic(CLIENT_ID, SECRET))).andReturn());
+
+        assertThat(decoder().decode(tokens.path("id_token").asText()).getClaimAsStringList("amr")).containsExactly("pop", "user");
+    }
+
     // --- 認可の応答の iss（RFC 9207） ---
 
     @Test
