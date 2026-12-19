@@ -24,10 +24,16 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.webauthn.management.PublicKeyCredentialUserEntityRepository;
 import org.springframework.security.web.webauthn.management.UserCredentialRepository;
 import org.springframework.security.web.webauthn.management.WebAuthnRelyingPartyOperations;
+import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
+import org.springframework.security.web.webauthn.authentication.WebAuthnAuthenticationFilter;
+import org.springframework.context.ApplicationEventPublisher;
+import com.example.authserver.web.ReauthenticationRequiredFilter;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 
 import java.time.Clock;
+import java.util.List;
 
 @Configuration
 @EnableWebSecurity
@@ -85,7 +91,8 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
-    public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http, ObjectProvider<Clock> clock,
+            ApplicationEventPublisher events) throws Exception {
         http
             // 上のチェーンはトークンの窓口を POST、userinfo を GET・POST だけ受けるので、ブラウザの事前確認（OPTIONS）はこちらに来る。
             // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）
@@ -111,9 +118,33 @@ public class SecurityConfig {
                 .permitAll()
             )
             // RP ID・origin と検証の強さは webAuthnRelyingPartyOperations の Bean が決める（DSL の rpId 等は Bean があると使われない）
-            .webAuthn(Customizer.withDefaults());
+            .webAuthn(Customizer.withDefaults())
+            // パスキーの登録の前に、直近（5分）に本人確認をしたかを確かめる（docs/harness.md §7.13・Q1）。
+            // WebAuthn のフィルタ（認可のフィルタの直前）より前・CSRF の確認の後に置く
+            .addFilterAfter(new ReauthenticationRequiredFilter(clock.getIfAvailable(Clock::systemUTC)), CsrfFilter.class);
 
-        return http.build();
+        SecurityFilterChain chain = http.build();
+        sameSessionHandlingAsPasswordLogin(chain, http.getSharedObject(SessionAuthenticationStrategy.class), events);
+        return chain;
+    }
+
+    /**
+     * パスキーのログインも、パスワードのログインと同じセッションの扱いにする（docs/harness.md §7.13）：
+     * フォームのログインと同じ SessionAuthenticationStrategy（セッション ID の付け替え・CSRF トークンの作り直し）と、
+     * ログイン成功のイベントの出し先（直近のログインの記録）を、組み上がったチェーンのパスキーのログインのフィルタに渡す。
+     */
+    static void sameSessionHandlingAsPasswordLogin(SecurityFilterChain chain, SessionAuthenticationStrategy sessionStrategy,
+            ApplicationEventPublisher events) {
+        if (sessionStrategy == null) {
+            throw new IllegalStateException("SessionAuthenticationStrategy is not configured");
+        }
+        List<WebAuthnAuthenticationFilter> filters = chain.getFilters().stream()
+            .filter(WebAuthnAuthenticationFilter.class::isInstance).map(WebAuthnAuthenticationFilter.class::cast).toList();
+        if (filters.size() != 1) {
+            throw new IllegalStateException("expected one WebAuthnAuthenticationFilter but found " + filters.size());
+        }
+        filters.get(0).setSessionAuthenticationStrategy(sessionStrategy);
+        filters.get(0).setApplicationEventPublisher(events);
     }
 
     /**
@@ -127,7 +158,7 @@ public class SecurityConfig {
     }
 
     /**
-     * パスキーの検証。RP ID・origin は issuer から作り（docs/harness.md §7.10）、UV 必須・attestation なし・challenge の期限を足す（§7.11）。
+     * パスキーの検証。RP ID・origin は issuer から作り（docs/harness.md §7.10）、attestation なし・challenge の期限を足す（§7.11。UV は必須にしない＝Q5）。
      * 時計はテストで差し替えられるよう、Clock の Bean があればそれを使う。
      */
     @Bean

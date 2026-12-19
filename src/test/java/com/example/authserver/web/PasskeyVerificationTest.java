@@ -334,6 +334,66 @@ class PasskeyVerificationTest {
         assertThat(stored().getSignatureCount()).isEqualTo(before);
     }
 
+    @Test
+    void パスキーでログインするとセッションIDを付け替える() throws Exception {
+        // セッション固定攻撃への備え（パスワードのログインと同じ扱い。docs/harness.md §7.13）
+        assertThat(register(Response.registration())).isTrue();
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        String before = session.getId();
+
+        assertThat(postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()))
+                .getResponse().getStatus()).isEqualTo(200);
+
+        assertThat(session.getId()).isNotEqualTo(before);
+    }
+
+    // --- 登録の前の再認証（docs/harness.md §7.13・Q1） ---
+
+    @Test
+    void パスキーでログインした直後は入れ直さずに次のパスキーを登録できる() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        assertThat(postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()))
+                .getResponse().getStatus()).isEqualTo(200);
+
+        // with(user(...)) を付けず、ログインで作られたセッションだけで呼ぶ
+        assertThat(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()))
+                .andReturn().getResponse().getStatus()).isEqualTo(200);
+        clock.advance(RecentAuthentication.WINDOW.plusMillis(1));
+        assertThat(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()))
+                .andReturn().getResponse().getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void パスキーでログインしたセッションでも5分を過ぎたらパスワードを入れ直せば登録できる() throws Exception {
+        String password = UUID.randomUUID().toString();
+        users.save(new User(username, encoder.encode(password), true));
+        assertThat(register(Response.registration())).isTrue();
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        assertThat(postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()))
+                .getResponse().getStatus()).isEqualTo(200);
+        clock.advance(RecentAuthentication.WINDOW.plusMinutes(1));
+
+        assertThat(mvc.perform(post("/reauthenticate").session(session).with(csrf()).param("password", password))
+                .andReturn().getResponse().getRedirectedUrl()).isEqualTo("/?reauthenticated");
+        assertThat(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()))
+                .andReturn().getResponse().getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void オプションを受け取った後に直近でなくなってもchallengeの期限内なら登録できる() throws Exception {
+        // 確かめるのはオプションの窓口だけ（登録の本体は challenge の期限と1回限りで守る）
+        MockHttpSession session = new MockHttpSession();
+        String challenge = registrationOptions(session).path("challenge").asText();
+        clock.advance(RecentAuthentication.WINDOW.minusSeconds(1));
+        session.removeAttribute(RecentAuthentication.ATTRIBUTE);
+
+        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isTrue();
+    }
+
     // --- 道具 ---
 
     private void assertNotRegistered(Response response) throws Exception {
@@ -366,6 +426,7 @@ class PasskeyVerificationTest {
     }
 
     private JsonNode registrationOptions(MockHttpSession session) throws Exception {
+        RecentAuthentication.record(session, clock);  // 直近にログインした扱い（再認証は ReauthenticationTest で確かめる）
         return json.readTree(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()).with(user(username)))
                 .andReturn().getResponse().getContentAsString());
     }

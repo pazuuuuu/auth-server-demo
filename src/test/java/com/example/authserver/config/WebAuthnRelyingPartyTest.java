@@ -7,7 +7,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import com.example.authserver.web.RecentAuthentication;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpSession;
+import java.time.Clock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -75,7 +78,9 @@ class WebAuthnRelyingPartyTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         assertThat(login.path("rpId").asText()).isEqualTo("localhost");
 
-        JsonNode register = json.readTree(mvc.perform(post("/webauthn/register/options").with(csrf()).with(user("user")))
+        MockHttpSession session = new MockHttpSession();
+        RecentAuthentication.record(session, Clock.systemUTC());  // 直近にログインした扱い（docs/harness.md §7.13）
+        JsonNode register = json.readTree(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()).with(user("user")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         assertThat(register.path("rp").path("id").asText()).isEqualTo("localhost");
     }
