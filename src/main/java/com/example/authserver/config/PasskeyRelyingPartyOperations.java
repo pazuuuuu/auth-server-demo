@@ -1,15 +1,12 @@
 package com.example.authserver.config;
 
 import org.springframework.security.web.webauthn.api.AttestationConveyancePreference;
-import org.springframework.security.web.webauthn.api.AuthenticatorSelectionCriteria;
 import org.springframework.security.web.webauthn.api.Bytes;
 import org.springframework.security.web.webauthn.api.CredentialRecord;
 import org.springframework.security.web.webauthn.api.PublicKeyCredentialCreationOptions;
 import org.springframework.security.web.webauthn.api.PublicKeyCredentialRequestOptions;
 import org.springframework.security.web.webauthn.api.PublicKeyCredentialRpEntity;
 import org.springframework.security.web.webauthn.api.PublicKeyCredentialUserEntity;
-import org.springframework.security.web.webauthn.api.ResidentKeyRequirement;
-import org.springframework.security.web.webauthn.api.UserVerificationRequirement;
 import org.springframework.security.web.webauthn.management.PublicKeyCredentialCreationOptionsRequest;
 import org.springframework.security.web.webauthn.management.PublicKeyCredentialRequestOptionsRequest;
 import org.springframework.security.web.webauthn.management.PublicKeyCredentialUserEntityRepository;
@@ -29,7 +26,7 @@ import java.util.Set;
 /**
  * パスキー（WebAuthn）の検証を、Spring Security 6.4 の既定（{@link Webauthn4JRelyingPartyOperations}）より強くする（docs/harness.md §7.11）。
  * <ul>
- *   <li>UV（本人の確認：生体・PIN）を、登録でも認証でも必須にする（既定は preferred で、UV の無い応答も通る）</li>
+ *   <li>UV（本人の確認：生体・PIN）は Spring の既定（preferred）のまま。必須にはしない（§7.11 Q5）</li>
  *   <li>attestation を求めない（{@code none}。既定は direct。認証器の機種で絞らない＝§7.11 Q3）</li>
  *   <li>challenge に期限を付ける（既定はオプションに timeout を書くだけで、サーバは期限を確かめない）。
  *       challenge の先頭 8 バイトに発行した時刻を入れ、検証の前に {@link #CHALLENGE_LIFETIME} を過ぎていないかを見る。
@@ -61,14 +58,9 @@ public final class PasskeyRelyingPartyOperations implements WebAuthnRelyingParty
                 Set.of(relyingParty.origin()));
         operations.setCustomizeCreationOptions((options) -> options
                 .attestation(AttestationConveyancePreference.NONE)
-                .authenticatorSelection(AuthenticatorSelectionCriteria.builder()
-                        .userVerification(UserVerificationRequirement.REQUIRED)
-                        .residentKey(ResidentKeyRequirement.REQUIRED)
-                        .build())
                 .challenge(newChallenge(clock))
                 .timeout(CHALLENGE_LIFETIME));
         operations.setCustomizeRequestOptions((options) -> options
-                .userVerification(UserVerificationRequirement.REQUIRED)
                 .challenge(newChallenge(clock))
                 .timeout(CHALLENGE_LIFETIME));
         return new PasskeyRelyingPartyOperations(operations, clock);

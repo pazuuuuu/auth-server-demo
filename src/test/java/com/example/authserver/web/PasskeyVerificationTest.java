@@ -117,20 +117,20 @@ class PasskeyVerificationTest {
     // --- オプション ---
 
     @Test
-    void 登録のオプションはUVを必須にしattestationを求めず期限を示す() throws Exception {
+    void 登録のオプションはattestationを求めず期限を示しUVは必須にしない() throws Exception {
         JsonNode options = registrationOptions(new MockHttpSession());
 
-        assertThat(options.path("authenticatorSelection").path("userVerification").asText()).isEqualTo("required");
+        assertThat(options.path("authenticatorSelection").path("userVerification").asText()).isEqualTo("preferred");
         assertThat(options.path("attestation").asText()).isEqualTo("none");
         assertThat(options.path("timeout").asLong()).isBetween(60_000L, 300_000L);
         assertThat(options.path("challenge").asText()).isNotBlank();
     }
 
     @Test
-    void 認証のオプションはUVを必須にし期限を示す() throws Exception {
+    void 認証のオプションは期限を示しUVは必須にしない() throws Exception {
         JsonNode options = authenticationOptions(new MockHttpSession());
 
-        assertThat(options.path("userVerification").asText()).isEqualTo("required");
+        assertThat(options.path("userVerification").asText()).isEqualTo("preferred");
         assertThat(options.path("timeout").asLong()).isBetween(60_000L, 300_000L);
     }
 
@@ -175,8 +175,11 @@ class PasskeyVerificationTest {
     }
 
     @Test
-    void UVが立っていない応答では登録しない() throws Exception {
-        assertNotRegistered(Response.registration().withFlags(UP | BE));
+    void UVが立っていない応答でも登録しUVなしとして残す() throws Exception {
+        // UV は必須にしない（§7.11 Q5）。UV の無い認証器も登録でき、uv_initialized は false で残る
+        assertThat(register(Response.registration().withFlags(UP | BE))).isTrue();
+
+        assertThat(stored().isUvInitialized()).isFalse();
     }
 
     @Test
@@ -253,8 +256,11 @@ class PasskeyVerificationTest {
     }
 
     @Test
-    void UVが立っていない応答ではログインさせない() throws Exception {
-        assertNotLoggedIn(Response.assertion().withFlags(UP | BE));
+    void UVが立っていない応答でもログインできる() throws Exception {
+        // UV は必須にしない（§7.11 Q5）。UP は必須のまま（UPが立っていない応答ではログインさせない）
+        assertThat(register(Response.registration().withFlags(UP | BE))).isTrue();
+
+        assertThat(login(Response.assertion().withFlags(UP | BE)).getResponse().getStatus()).isEqualTo(200);
     }
 
     @Test

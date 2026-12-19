@@ -84,7 +84,7 @@ A small relying party in [`test-rp/`](test-rp/) lets you try the login flow from
 2. On the Welcome page, click **Register Passkey**.
 3. Log out and use **Sign in with Passkey** on the login screen.
 
-Registration and sign-in require user verification (a fingerprint, face or PIN on the authenticator); authenticators that cannot verify the user are refused. A challenge is valid for 5 minutes and only once.
+A challenge is valid for 5 minutes and only once. User verification (a fingerprint, face or PIN) is preferred but not required.
 
 The RP ID (the domain a passkey is bound to) is taken from the issuer's host. Changing the issuer's host later makes passkeys already registered unusable; users must register them again.
 
