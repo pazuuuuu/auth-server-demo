@@ -6,6 +6,7 @@ import com.example.authserver.data.UserRepository;
 import com.example.authserver.web.SoftwareAuthenticator.Response;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,6 +55,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class PasskeyVerificationTest {
 
     private static final Duration LIFETIME = PasskeyRelyingPartyOperations.CHALLENGE_LIFETIME;
+    private static final int OK = 200;
+    /** 検証で落とした登録は 400（§7.18）。500 にすると、利用者の誤りや攻撃の試みがサーバの故障に数えられる */
+    private static final int REJECTED = 400;
     private static final String SECURITY_CONTEXT = HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY;
 
     @TestConfiguration
@@ -144,7 +148,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 登録済みのパスキーは次の登録のオプションのexcludeCredentialsに入る() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
 
         JsonNode excluded = registrationOptions(new MockHttpSession()).path("excludeCredentials");
         assertThat(excluded).hasSize(1);
@@ -156,7 +160,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 正しい応答なら登録し公開鍵とBEとBSを保存する() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
 
         CredentialRecord saved = stored();
         assertThat(saved).isNotNull();
@@ -185,7 +189,7 @@ class PasskeyVerificationTest {
     @Test
     void UVが立っていない応答でも登録しUVなしとして残す() throws Exception {
         // UV は必須にしない（§7.11 Q5）。UV の無い認証器も登録でき、uv_initialized は false で残る
-        assertThat(register(Response.registration().withFlags(UP | BE))).isTrue();
+        assertThat(register(Response.registration().withFlags(UP | BE))).isEqualTo(OK);
 
         assertThat(stored().isUvInitialized()).isFalse();
     }
@@ -206,7 +210,67 @@ class PasskeyVerificationTest {
         String challenge = registrationOptions(session).path("challenge").asText();
         clock.advance(LIFETIME.plusSeconds(1));
 
-        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isFalse();
+        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isEqualTo(REJECTED);
+        assertThat(stored()).isNull();
+    }
+
+    @Test
+    void 検証で落とした登録は400と成否だけを返し理由を書かない() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String challenge = registrationOptions(session).path("challenge").asText();
+
+        MvcResult result = postRegistrationResult(session,
+                authenticator.registration(challenge, Response.registration().withOrigin("https://evil.example")));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(REJECTED);
+        assertThat(result.getResponse().getContentType()).startsWith(MediaType.APPLICATION_JSON_VALUE);
+        // Spring の成功の応答（{"success":true}）と同じ形。どの検査で落ちたか（origin など）は返さない
+        assertThat(result.getResponse().getContentAsString()).isEqualTo("{\"success\":false}");
+        assertThat(stored()).isNull();
+    }
+
+    @Test
+    void 読めないattestationObjectの応答も400で断り登録しない() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String challenge = registrationOptions(session).path("challenge").asText();
+        ObjectNode body = (ObjectNode) json.readTree(authenticator.registration(challenge, Response.registration()));
+        // CBOR として読めない 3 バイト（webauthn4j は DataConversionException を投げる）
+        ((ObjectNode) body.path("publicKey").path("credential").path("response")).put("attestationObject", "_wAB");
+
+        assertThat(postRegistration(session, body.toString())).isEqualTo(REJECTED);
+        assertThat(stored()).isNull();
+    }
+
+    @Test
+    void 登録済みのcredentialIdの応答は400で断り上書きしない() throws Exception {
+        assertThat(register(Response.registration())).isEqualTo(OK);
+        CredentialRecord before = stored();
+
+        // 同じ認証器（同じ credentialId）で、新しいオプションに対してもう一度送る
+        assertThat(register(Response.registration().withFlags(UP | BE))).isEqualTo(REJECTED);
+
+        CredentialRecord after = stored();
+        assertThat(after.getPublicKey().getBytes()).isEqualTo(before.getPublicKey().getBytes());
+        assertThat(after.isUvInitialized()).isEqualTo(before.isUvInitialized());
+    }
+
+    @Test
+    void 欠けた項目のある応答は400で断り登録しない() throws Exception {
+        for (String missing : new String[] {"attestationObject", "clientDataJSON"}) {
+            MockHttpSession session = new MockHttpSession();
+            String challenge = registrationOptions(session).path("challenge").asText();
+            ObjectNode body = (ObjectNode) json.readTree(authenticator.registration(challenge, Response.registration()));
+            ((ObjectNode) body.path("publicKey").path("credential").path("response")).remove(missing);
+
+            assertThat(postRegistration(session, body.toString())).as(missing).isEqualTo(REJECTED);
+            assertThat(stored()).isNull();
+        }
+        MockHttpSession session = new MockHttpSession();
+        String challenge = registrationOptions(session).path("challenge").asText();
+        ObjectNode body = (ObjectNode) json.readTree(authenticator.registration(challenge, Response.registration()));
+        ((ObjectNode) body.path("publicKey").path("credential")).remove("rawId");
+
+        assertThat(postRegistration(session, body.toString())).as("rawId").isEqualTo(REJECTED);
         assertThat(stored()).isNull();
     }
 
@@ -214,10 +278,10 @@ class PasskeyVerificationTest {
     void 登録のchallengeは1回しか使えない() throws Exception {
         MockHttpSession session = new MockHttpSession();
         String challenge = registrationOptions(session).path("challenge").asText();
-        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isTrue();
+        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isEqualTo(OK);
 
         SoftwareAuthenticator another = new SoftwareAuthenticator();
-        assertThat(postRegistration(session, another.registration(challenge, Response.registration()))).isFalse();
+        assertThat(postRegistration(session, another.registration(challenge, Response.registration()))).isEqualTo(REJECTED);
         assertThat(credentials.findByCredentialId(new Bytes(another.credentialId()))).isNull();
     }
 
@@ -226,9 +290,9 @@ class PasskeyVerificationTest {
         MockHttpSession session = new MockHttpSession();
         String challenge = registrationOptions(session).path("challenge").asText();
         assertThat(postRegistration(session, authenticator.registration(challenge,
-                Response.registration().withOrigin("https://evil.example")))).isFalse();
+                Response.registration().withOrigin("https://evil.example")))).isEqualTo(REJECTED);
 
-        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isFalse();
+        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isEqualTo(REJECTED);
         assertThat(stored()).isNull();
     }
 
@@ -236,7 +300,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 正しい応答ならログインでき署名カウンタを更新する() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         long before = stored().getSignatureCount();
 
         MvcResult result = login(Response.assertion());
@@ -266,7 +330,7 @@ class PasskeyVerificationTest {
     @Test
     void UVが立っていない応答でもログインできる() throws Exception {
         // UV は必須にしない（§7.11 Q5）。UP は必須のまま（UPが立っていない応答ではログインさせない）
-        assertThat(register(Response.registration().withFlags(UP | BE))).isTrue();
+        assertThat(register(Response.registration().withFlags(UP | BE))).isEqualTo(OK);
 
         assertThat(login(Response.assertion().withFlags(UP | BE)).getResponse().getStatus()).isEqualTo(200);
     }
@@ -288,7 +352,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 期限を過ぎたchallengeではログインさせない() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         long before = stored().getSignatureCount();
         MockHttpSession session = new MockHttpSession();
         String challenge = authenticationOptions(session).path("challenge").asText();
@@ -302,7 +366,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 期限ちょうどのchallengeならログインできる() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         MockHttpSession session = new MockHttpSession();
         String challenge = authenticationOptions(session).path("challenge").asText();
         clock.advance(LIFETIME);
@@ -314,7 +378,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 認証のchallengeは1回しか使えない() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         MockHttpSession session = new MockHttpSession();
         String challenge = authenticationOptions(session).path("challenge").asText();
         assertThat(postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()))
@@ -329,7 +393,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 失敗した認証のchallengeは正しい応答でも使えない() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         long before = stored().getSignatureCount();
         MockHttpSession session = new MockHttpSession();
         String challenge = authenticationOptions(session).path("challenge").asText();
@@ -345,7 +409,7 @@ class PasskeyVerificationTest {
     @Test
     void パスキーでログインするとセッションIDを付け替える() throws Exception {
         // セッション固定攻撃への備え（パスワードのログインと同じ扱い。docs/harness.md §7.13）
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         MockHttpSession session = new MockHttpSession();
         String challenge = authenticationOptions(session).path("challenge").asText();
         String before = session.getId();
@@ -359,7 +423,7 @@ class PasskeyVerificationTest {
     @Test
     void 無効にした利用者は正しいパスキーでもログインさせない() throws Exception {
         // パスワードのログインと同じく、利用者の状態を確かめる（docs/harness.md §7.15）
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         User user = users.findById(username).orElseThrow();
         user.setEnabled(false);
         users.save(user);
@@ -389,7 +453,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 本人は自分のパスキーを消せる() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
 
         assertThat(deleteCredential(credentialId(), user(userId), true).getStatus()).isEqualTo(204);
         assertThat(stored()).isNull();
@@ -397,7 +461,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 他人のパスキーは消せず無いIDと同じ403で答える() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         String otherId = users.save(new User("pk-other-" + UUID.randomUUID(), encoder.encode(UUID.randomUUID().toString()), true)).getUserId();
         registrationOptionsFor(otherId, new MockHttpSession());   // 他人にもパスキーの利用者（user_entities）がある状態にする
         // 前提：他人の行がある（無ければ「利用者が無いので断る」に落ち、持ち主と比べる確かめを通らない）
@@ -417,7 +481,7 @@ class PasskeyVerificationTest {
 
     @Test
     void ログインしていなければ消せない() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
 
         assertThat(deleteCredential(credentialId(), null, true).getStatus()).isEqualTo(403);
         assertThat(stored()).isNotNull();
@@ -425,7 +489,7 @@ class PasskeyVerificationTest {
 
     @Test
     void CSRFトークンが無ければ本人でも消せない() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
 
         assertThat(deleteCredential(credentialId(), user(userId), false).getStatus()).isEqualTo(403);
         assertThat(stored()).isNotNull();
@@ -461,7 +525,7 @@ class PasskeyVerificationTest {
 
     @Test
     void 利用者名を変えても登録済みのパスキーでログインでき名前は内部IDのまま() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         jdbc.update("UPDATE users SET username = ? WHERE username = ?", username + "-renamed", username);
 
         MockHttpSession session = new MockHttpSession();
@@ -476,7 +540,7 @@ class PasskeyVerificationTest {
 
     @Test
     void パスキーでログインした直後は入れ直さずに次のパスキーを登録できる() throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         MockHttpSession session = new MockHttpSession();
         String challenge = authenticationOptions(session).path("challenge").asText();
         assertThat(postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()))
@@ -496,7 +560,7 @@ class PasskeyVerificationTest {
         User user = users.findById(username).orElseThrow();
         user.setPassword(encoder.encode(password));
         users.save(user);
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         MockHttpSession session = new MockHttpSession();
         String challenge = authenticationOptions(session).path("challenge").asText();
         assertThat(postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()))
@@ -517,18 +581,18 @@ class PasskeyVerificationTest {
         clock.advance(RecentAuthentication.WINDOW.minusSeconds(1));
         session.removeAttribute(RecentAuthentication.ATTRIBUTE);
 
-        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isTrue();
+        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isEqualTo(OK);
     }
 
     // --- 道具 ---
 
     private void assertNotRegistered(Response response) throws Exception {
-        assertThat(register(response)).isFalse();
+        assertThat(register(response)).isEqualTo(REJECTED);
         assertThat(stored()).isNull();
     }
 
     private void assertNotLoggedIn(Response response) throws Exception {
-        assertThat(register(Response.registration())).isTrue();
+        assertThat(register(Response.registration())).isEqualTo(OK);
         long before = stored().getSignatureCount();
 
         MvcResult result = login(response);
@@ -539,7 +603,7 @@ class PasskeyVerificationTest {
         assertThat(stored().getSignatureCount()).isEqualTo(before);
     }
 
-    private boolean register(Response response) throws Exception {
+    private int register(Response response) throws Exception {
         MockHttpSession session = new MockHttpSession();
         String challenge = registrationOptions(session).path("challenge").asText();
         return postRegistration(session, authenticator.registration(challenge, response));
@@ -567,17 +631,15 @@ class PasskeyVerificationTest {
     }
 
     /**
-     * 登録を送る。Spring Security 6.4 の登録のフィルタは検証の失敗を例外のまま投げる（応答は 500 になる＝docs/harness.md §7.11 の残り）ので、
-     * 例外も「登録しなかった」として扱う。登録したかどうかは、呼び出し元が保存先を見て確かめる。
+     * 登録の応答の状態コード。検証で落ちた例外は握りつぶさない（握ると、本番で 500 になる失敗もテストでは「登録しなかった」で通ってしまう＝§7.18）。
      */
-    private boolean postRegistration(MockHttpSession session, String body) throws Exception {
-        try {
-            MvcResult result = mvc.perform(post("/webauthn/register").session(session).with(csrf()).with(user(userId))
-                    .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
-            return result.getResponse().getStatus() == 200;
-        } catch (Exception ex) {
-            return false;
-        }
+    private int postRegistration(MockHttpSession session, String body) throws Exception {
+        return postRegistrationResult(session, body).getResponse().getStatus();
+    }
+
+    private MvcResult postRegistrationResult(MockHttpSession session, String body) throws Exception {
+        return mvc.perform(post("/webauthn/register").session(session).with(csrf()).with(user(userId))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
     }
 
     private MvcResult postLogin(MockHttpSession session, String body) throws Exception {
