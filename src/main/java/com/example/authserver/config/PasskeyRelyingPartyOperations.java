@@ -17,6 +17,9 @@ import org.springframework.security.web.webauthn.management.UserCredentialReposi
 import org.springframework.security.web.webauthn.management.WebAuthnRelyingPartyOperations;
 import org.springframework.security.web.webauthn.management.Webauthn4JRelyingPartyOperations;
 
+import com.webauthn4j.converter.exception.DataConversionException;
+import com.webauthn4j.verifier.exception.VerificationException;
+
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -33,6 +36,8 @@ import java.util.function.UnaryOperator;
  *   <li>challenge に期限を付ける（既定はオプションに timeout を書くだけで、サーバは期限を確かめない）。
  *       challenge の先頭 8 バイトに発行した時刻を入れ、検証の前に {@link #CHALLENGE_LIFETIME} を過ぎていないかを見る。
  *       比べる challenge はサーバのセッションに置いたオプションのもの（利用者は書き換えられない）なので、時刻を別に保存しなくてよい</li>
+ *   <li>登録の検証の失敗（応答が検証に通らない・読めない・期限切れ）は {@link PasskeyRegistrationRejectedException} に包む。
+ *       Spring の登録のフィルタはこれを捕まえないため、{@code PasskeyRegistrationRejectedFilter} が 400 にする（docs/harness.md §7.18）</li>
  * </ul>
  * challenge を1回で消すのは Spring のフィルタ（読み出した時点でセッションから消す）に任せている。
  */
@@ -106,8 +111,16 @@ public final class PasskeyRelyingPartyOperations implements WebAuthnRelyingParty
 
     @Override
     public CredentialRecord registerCredential(RelyingPartyRegistrationRequest request) {
-        requireFresh(request.getCreationOptions().getChallenge());
-        return delegate.registerCredential(request);
+        if (!isFresh(request.getCreationOptions().getChallenge())) {
+            throw new PasskeyRegistrationRejectedException("The challenge has expired", null);
+        }
+        try {
+            return delegate.registerCredential(request);
+        }
+        catch (VerificationException | DataConversionException ex) {
+            // 送られてきた応答が検証に通らない・読めない（§7.18）。保存の失敗などサーバ側の例外は包まない
+            throw new PasskeyRegistrationRejectedException(ex.getMessage(), ex);
+        }
     }
 
     @Override
@@ -117,7 +130,9 @@ public final class PasskeyRelyingPartyOperations implements WebAuthnRelyingParty
 
     @Override
     public PublicKeyCredentialUserEntity authenticate(RelyingPartyAuthenticationRequest request) {
-        requireFresh(request.getRequestOptions().getChallenge());
+        if (!isFresh(request.getRequestOptions().getChallenge())) {
+            throw new IllegalArgumentException("The challenge has expired");
+        }
         return delegate.authenticate(request);
     }
 
@@ -131,15 +146,13 @@ public final class PasskeyRelyingPartyOperations implements WebAuthnRelyingParty
                 .array());
     }
 
-    private void requireFresh(Bytes challenge) {
+    private boolean isFresh(Bytes challenge) {
         byte[] bytes = challenge.getBytes();
         if (bytes.length != TIME_BYTES + RANDOM_BYTES) {
             throw new IllegalArgumentException("Unexpected challenge format");
         }
         Instant issued = Instant.ofEpochMilli(ByteBuffer.wrap(bytes, 0, TIME_BYTES).getLong());
         Instant now = Instant.ofEpochMilli(clock.millis()); // 発行した時刻と同じミリ秒の精度で比べる
-        if (issued.isAfter(now) || Duration.between(issued, now).compareTo(CHALLENGE_LIFETIME) > 0) {
-            throw new IllegalArgumentException("The challenge has expired");
-        }
+        return !issued.isAfter(now) && Duration.between(issued, now).compareTo(CHALLENGE_LIFETIME) <= 0;
     }
 }

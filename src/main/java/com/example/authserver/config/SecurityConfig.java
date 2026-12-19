@@ -37,6 +37,7 @@ import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.authentication.session.SessionAuthenticationStrategy;
 import org.springframework.security.web.webauthn.authentication.WebAuthnAuthenticationFilter;
 import org.springframework.context.ApplicationEventPublisher;
+import com.example.authserver.web.PasskeyRegistrationRejectedFilter;
 import com.example.authserver.web.ReauthenticationRequiredFilter;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
@@ -142,7 +143,9 @@ public class SecurityConfig {
             .webAuthn(Customizer.withDefaults())
             // パスキーの登録の前に、直近（5分）に本人確認をしたかを確かめる（docs/harness.md §7.13・Q1）。
             // WebAuthn のフィルタ（認可のフィルタの直前）より前・CSRF の確認の後に置く
-            .addFilterAfter(new ReauthenticationRequiredFilter(clock.getIfAvailable(Clock::systemUTC)), CsrfFilter.class);
+            .addFilterAfter(new ReauthenticationRequiredFilter(clock.getIfAvailable(Clock::systemUTC)), CsrfFilter.class)
+            // 登録の検証で落ちた応答を 500 ではなく 400 にする（§7.18）。Spring の登録のフィルタより前（外側）に置く
+            .addFilterAfter(new PasskeyRegistrationRejectedFilter(), CsrfFilter.class);
 
         SecurityFilterChain chain = http.build();
         sameSessionHandlingAsPasswordLogin(chain, http.getSharedObject(SessionAuthenticationStrategy.class), events,
