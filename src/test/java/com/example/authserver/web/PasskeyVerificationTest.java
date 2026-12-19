@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.webauthn.api.Bytes;
 import org.springframework.security.web.webauthn.api.CredentialRecord;
 import org.springframework.security.web.webauthn.management.UserCredentialRepository;
@@ -49,6 +50,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 class PasskeyVerificationTest {
 
     private static final Duration LIFETIME = PasskeyRelyingPartyOperations.CHALLENGE_LIFETIME;
+    private static final String SECURITY_CONTEXT = HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY;
 
     @TestConfiguration
     static class Clocks {
@@ -178,6 +180,11 @@ class PasskeyVerificationTest {
     }
 
     @Test
+    void UPが立っていない応答では登録しない() throws Exception {
+        assertNotRegistered(Response.registration().withFlags(UV | BE));
+    }
+
+    @Test
     void 出していないchallengeの応答では登録しない() throws Exception {
         assertNotRegistered(Response.registration().withChallenge("AAAAAAAAAAAAAAAAAAAAAA"));
     }
@@ -225,6 +232,8 @@ class PasskeyVerificationTest {
 
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
         assertThat(json.readTree(result.getResponse().getContentAsString()).path("authenticated").asBoolean()).isTrue();
+        // 失敗のテストが見る「セッションに認証が無い」の対照：成功ならここに入る（置き場所が変わったら、失敗のテストより先にここが落ちる）
+        assertThat(result.getRequest().getSession(false).getAttribute(SECURITY_CONTEXT)).isNotNull();
         assertThat(stored().getSignatureCount()).isGreaterThan(before);
     }
 
@@ -334,7 +343,7 @@ class PasskeyVerificationTest {
 
         assertThat(result.getResponse().getStatus()).isEqualTo(401);
         assertThat(result.getRequest().getSession(false) == null
-                || result.getRequest().getSession(false).getAttribute("SPRING_SECURITY_CONTEXT") == null).isTrue();
+                || result.getRequest().getSession(false).getAttribute(SECURITY_CONTEXT) == null).isTrue();
         assertThat(stored().getSignatureCount()).isEqualTo(before);
     }
 

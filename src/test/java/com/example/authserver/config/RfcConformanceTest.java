@@ -396,6 +396,22 @@ class RfcConformanceTest {
         assertThat(decoder().decode(tokens.path("id_token").asText()).getClaimAsStringList("amr")).containsExactly("pop", "user");
     }
 
+    @Test
+    void パスキーでログインした認可は保存から読み戻せる() throws Exception {
+        // ID トークンの claim は認可の保存（JSON）にも入り、読み戻すときに Jackson の allowlist で型を確かめる。
+        // 読み戻しはトークンの交換では起きず、userinfo・リフレッシュ・取り消しで起きる。パスワードの経路は既存のテストが通っているので、
+        // パスキーの経路もここで通す（claim に allowlist に無い型を入れたら落ちる。docs/harness.md §7.11）
+        WebAuthnAuthentication passkey = new WebAuthnAuthentication(ImmutablePublicKeyCredentialUserEntity.builder()
+                .name("carol").id(Bytes.random()).displayName("carol").build(), AuthorityUtils.createAuthorityList("ROLE_USER"));
+        MultiValueMap<String, String> params = redirectParams(mvc.perform(withPkce(authorize("openid", null)).with(authentication(passkey))).andReturn());
+        JsonNode tokens = body(mvc.perform(tokenRequest(params.getFirst("code")).with(httpBasic(CLIENT_ID, SECRET))).andReturn());
+
+        MvcResult result = mvc.perform(get("/userinfo").header("Authorization", "Bearer " + tokens.path("access_token").asText())).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(result).path("sub").asText()).isEqualTo("carol");
+    }
+
     // --- 認可の応答の iss（RFC 9207） ---
 
     @Test
