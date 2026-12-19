@@ -471,6 +471,18 @@ CVE-2026-47841（[Spring のアドバイザリ](https://spring.io/security/cve-2
 - 規約 `deps/cve-2026-47841`（§3.1）：対象の版のあいだ、UV を必須にする書き方（`src/main/java`）と Spring Session（`pom.xml`・クラスパス）を落とす。版は実行時の `SpringSecurityCoreVersion` で見る。直った版に上げたら当たらなくなるので、そのときこの規約を外すかどうか決める
 - カナリア（`CanaryRulesTest`）：推移的な依存（クラスパス）の分岐（対象の版でだけ当たる・pom で当たったら二重に数えない）、対象の版の境目（6.4.18／6.4.19・6.5.11／6.5.12・7.0.6／7.0.6.1／7.0.7・7.1.0／7.1.0.1／7.1.1、読めない版は対象とみなす）、UV を必須にする書き方（定数・static import・`*`）、当たらない書き方（`PREFERRED`・コメント・直った版）、Spring Session の当たる・当たらない
 - わざと破って確かめた（`AuthRulesTest` が落ちる）：`UserVerificationRequirement.REQUIRED` を static import する／`pom.xml` に `spring-session-core` を足す。どちらも surefire の報告で `AuthRulesTest` が走って落ちたことを見た（§7.3）。推移的な依存の分岐は、pom で当たった後も数える形に変えると `CanaryRulesTest` が落ちる
+- DPoP（RFC 9449）：Spring Authorization Server 1.5 から、メタデータに `dpop_signing_alg_values_supported` が出て、トークンの窓口が DPoP の証明を受け付ける（付いていればその鍵に結び付けたトークンを出す。切る設定は無い）。上げる前と比べて変わったのはこれだけ（PAR の窓口は開かず、メタデータにも出ない）。判断（2026-12-19 利用者判断・案A）：
+
+  | 案 | 中身 | 結果 |
+  |---|---|---|
+  | **A（採用）** | 証明を取り除いて Bearer で出し、メタデータからも外す（上げる前と同じ） | §7.5 の判断3（Bearer のまま）と対応表の「対象外」に合う。クライアントは `token_type` で DPoP が無いと分かる（RFC 9449 §5）。受け入れるかは、材料（テスト）をそろえて別に決める |
+  | B | 受け入れて、対応表の行を「テスト」にする | 判断3 を変える新しい判断になる。リフレッシュトークンの使い回しの検知・SPA・userinfo・introspection との組み合わせのテストが要る |
+  | C | 今のまま、記録だけ直す | 外から使える振る舞いを誰も確かめていない状態が残る |
+
+  - `IgnoreDPoPFilter`（認可サーバのチェーンの先頭）：`DPoP` ヘッダーと、同じ値を表す引数（`dpop_proof`・`dpop_method`・`dpop_target_uri`）を取り除く。引数で渡しても証明として読まれる（引数を残すとテストが落ちる）ので、ヘッダーと一緒に取り除く
+  - `SecurityConfig`：2つのメタデータ（`/.well-known/openid-configuration`・`/.well-known/oauth-authorization-server`）から `dpop_signing_alg_values_supported` を外す
+  - テスト：`RfcConformanceTest#メタデータにDPoPとPARを出さない`（PAR も出ないことを一緒に見る）・`#トークンの要求のDPoPヘッダーは無視してBearerで返す`・`#トークンの要求の引数のdpop_proofも無視してBearerで返す`（どちらも `token_type` が Bearer で、アクセストークンに `cnf` が無い）
+  - わざと破って確かめた（surefire の報告で狙ったテストだけが落ちたのを見た）：フィルタを外す → ヘッダーと引数の2件／メタデータから外さない → メタデータの1件／引数を取り除かない → 引数の1件
 - 6.5.11 でも、§7.13 の「パスキーのログインに、フォームのログインと同じセッションの扱いとイベントの出し先を渡す」は要る（外すと `PasskeyVerificationTest` のセッション ID の付け替えと、ログイン直後の登録のテストが落ちる）
 - 残り：
   - Spring Boot 4（Spring Security 7.0.7 / 7.1.1 以上）へ移る。動く単位に分ける（例：Jackson 3・Actuator のパッケージ → パスキー）

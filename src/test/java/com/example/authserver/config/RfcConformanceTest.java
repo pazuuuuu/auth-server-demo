@@ -138,6 +138,38 @@ class RfcConformanceTest {
         assertThat(body(result).path("expires_in").asLong()).isPositive();
     }
 
+    // --- DPoP は使わない（docs/harness.md §7.5 の判断3・§7.16） ---
+
+    @Test
+    void メタデータにDPoPとPARを出さない() throws Exception {
+        for (String path : List.of("/.well-known/openid-configuration", "/.well-known/oauth-authorization-server")) {
+            JsonNode meta = body(mvc.perform(get(path)).andReturn());
+            assertThat(meta.has("dpop_signing_alg_values_supported")).as(path).isFalse();
+            assertThat(meta.has("pushed_authorization_request_endpoint")).as(path).isFalse();
+        }
+    }
+
+    @Test
+    void トークンの要求のDPoPヘッダーは無視してBearerで返す() throws Exception {
+        // 取り除かなければ、読めない証明は invalid_dpop_proof（400）になる
+        MvcResult result = mvc.perform(tokenRequest(code(null)).header("DPoP", "not-a-dpop-proof").with(httpBasic(CLIENT_ID, SECRET))).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(result).path("token_type").asText()).isEqualToIgnoringCase("Bearer");
+        assertThat(decoder().decode(body(result).path("access_token").asText()).getClaims()).doesNotContainKey("cnf");
+    }
+
+    @Test
+    void トークンの要求の引数のdpop_proofも無視してBearerで返す() throws Exception {
+        MvcResult result = mvc.perform(tokenRequest(code(null)).param("dpop_proof", "not-a-dpop-proof")
+                .param("dpop_method", "POST").param("dpop_target_uri", "http://localhost/oauth2/token")
+                .with(httpBasic(CLIENT_ID, SECRET))).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(result).path("token_type").asText()).isEqualToIgnoringCase("Bearer");
+        assertThat(decoder().decode(body(result).path("access_token").asText()).getClaims()).doesNotContainKey("cnf");
+    }
+
     @Test
     void トークンエンドポイントのエラーはJSONのerrorで返しトークンを出さない() throws Exception {
         MvcResult result = mvc.perform(tokenRequest("not-a-code").with(httpBasic(CLIENT_ID, SECRET))).andReturn();
