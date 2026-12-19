@@ -430,13 +430,14 @@ Spring Security 6.4.1 の `Webauthn4JRelyingPartyOperations` を読んで分か�
   - v0.19 の形の DB（`id` の無い `users`・利用者名を指すパスキーの利用者・利用者名の認可と同意・`client_credentials` の認可）から起動 → ID を埋め、パスキーの利用者を ID に書き換え、利用者の認可・同意・捨てたリフレッシュトークンを消し、`client_credentials` の認可は残し、`id` を NOT NULL にした。2回目・3回目の起動は何もせず ID も変わらない。JPA の検証（`ddl-auto=validate`）も通り、ログインの画面が開く
   - 空の DB からも2回起動できる（`id` は NOT NULL・UNIQUE）
   - 気をつけること：起動のたびに `ALTER TABLE users ADD COLUMN IF NOT EXISTS` と `SET NOT NULL` が動く。DB のロールが表の持ち主であること。`SET NOT NULL` は表を読んでロックを取る（利用者が多くなったら、移し終えた後にこの2つを外す）
+- ガイドの見直し（PR #23）：「起動のたびに動くデータの書き換え・削除は、残す行もテストで固定する」を `CLAUDE.md` に足すか → **足さない**（2026-12-19 利用者判断・案B。比べた案：A 今足す。まだ1回目なので、移し替えが2回目に出てきたら足す。それまでは reviewer の観点 `review/test-negative` で捕まえる）
 - 既存の利用者名で `new User(...)` を作って save しない（DB の内部 ID は `updatable=false` で変わらないが、返り値は DB に無い ID を持つ）。既にいる利用者は読んでから変える（`UserConfig` のデモ利用者も）
 - 既存のテストのうち `user("carol")` のようにログインしたことにするものは、名前がそのまま `sub` になる（DB の利用者を通らない）。本物のログインを通すテストで ID を確かめる
 - 残り：
   - 利用者名を変える機能そのもの（今は DB を直接変えるだけ。`password_reset_token.username` も変える）
   - `user_credentials` → `user_entities` の外部キーと索引（パスキーの2表の整合。次の PR の候補）
   - アプリごとに違う `sub`（pairwise）。今は `public` だけ
-  - パスキーのログインでも、無効にした利用者を止める（フォームのログインとパスワードの入れ直しは止めている。この PR の前からの穴で、次の PR の候補。テストを足して直す）
+  - パスキーのログインでも、無効にした利用者を止める（フォームのログインとパスワードの入れ直しは止めている。この PR の前からの穴。次の PR で直す＝2026-12-19 利用者判断）
   - PostgreSQL での確かめを CI に入れる（今は手元で一度確かめただけ。下の「PostgreSQL」）
 
 ### 7.12 チャットでの利用者の指摘を記録する口（v0.18・2026-12-19）
