@@ -2,6 +2,7 @@ package com.example.authserver.config;
 
 import com.example.authserver.data.JdbcPublicKeyCredentialUserEntityRepository;
 import com.example.authserver.data.JdbcUserCredentialRepository;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
 import org.springframework.boot.actuate.health.HealthEndpoint;
 import org.springframework.boot.actuate.metrics.export.prometheus.PrometheusScrapeEndpoint;
@@ -22,8 +23,11 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.webauthn.management.PublicKeyCredentialUserEntityRepository;
 import org.springframework.security.web.webauthn.management.UserCredentialRepository;
+import org.springframework.security.web.webauthn.management.WebAuthnRelyingPartyOperations;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
+
+import java.time.Clock;
 
 @Configuration
 @EnableWebSecurity
@@ -81,14 +85,7 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
-    public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http,
-            AuthorizationServerSettings authorizationServerSettings) throws Exception {
-        // パスキーの RP ID・origin は issuer から作る（docs/harness.md §7.10）
-        WebAuthnRelyingParty relyingParty = WebAuthnRelyingParty.fromIssuer(authorizationServerSettings.getIssuer());
-        if (relyingParty.idIsIpAddress()) {
-            // issuer としては正しいので起動は止めない。パスキーだけが使えない
-            log.warn("Passkeys will not work: the issuer host is an IP address, which browsers reject as a WebAuthn RP ID. Use a domain name such as localhost");
-        }
+    public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
         http
             // 上のチェーンはトークンの窓口を POST、userinfo を GET・POST だけ受けるので、ブラウザの事前確認（OPTIONS）はこちらに来る。
             // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）
@@ -113,11 +110,8 @@ public class SecurityConfig {
                 .loginPage(SecurityConstants.LOGIN_URL)
                 .permitAll()
             )
-            .webAuthn(webAuthn -> webAuthn
-                .rpName(SecurityConstants.RP_NAME)
-                .rpId(relyingParty.id())
-                .allowedOrigins(relyingParty.origin())
-            );
+            // RP ID・origin と検証の強さは webAuthnRelyingPartyOperations の Bean が決める（DSL の rpId 等は Bean があると使われない）
+            .webAuthn(Customizer.withDefaults());
 
         return http.build();
     }
@@ -130,6 +124,23 @@ public class SecurityConfig {
         MediaTypeRequestMatcher matcher = new MediaTypeRequestMatcher(MediaType.TEXT_HTML);
         matcher.setIgnoredMediaTypes(java.util.Set.of(MediaType.ALL));
         return matcher;
+    }
+
+    /**
+     * パスキーの検証。RP ID・origin は issuer から作り（docs/harness.md §7.10）、UV 必須・attestation なし・challenge の期限を足す（§7.11）。
+     * 時計はテストで差し替えられるよう、Clock の Bean があればそれを使う。
+     */
+    @Bean
+    public WebAuthnRelyingPartyOperations webAuthnRelyingPartyOperations(PublicKeyCredentialUserEntityRepository userEntities,
+            UserCredentialRepository userCredentials, AuthorizationServerSettings authorizationServerSettings,
+            ObjectProvider<Clock> clock) {
+        WebAuthnRelyingParty relyingParty = WebAuthnRelyingParty.fromIssuer(authorizationServerSettings.getIssuer());
+        if (relyingParty.idIsIpAddress()) {
+            // issuer としては正しいので起動は止めない。パスキーだけが使えない
+            log.warn("Passkeys will not work: the issuer host is an IP address, which browsers reject as a WebAuthn RP ID. Use a domain name such as localhost");
+        }
+        return PasskeyRelyingPartyOperations.create(userEntities, userCredentials, relyingParty,
+                SecurityConstants.RP_NAME, clock.getIfAvailable(Clock::systemUTC));
     }
 
     /** 登録済みのパスキーは DB に置く（再起動・複数台でも消えない。docs/SLO.md §7）。 */

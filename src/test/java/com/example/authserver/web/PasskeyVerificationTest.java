@@ -1,0 +1,405 @@
+package com.example.authserver.web;
+
+import com.example.authserver.config.PasskeyRelyingPartyOperations;
+import com.example.authserver.data.User;
+import com.example.authserver.data.UserRepository;
+import com.example.authserver.web.SoftwareAuthenticator.Response;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.webauthn.api.Bytes;
+import org.springframework.security.web.webauthn.api.CredentialRecord;
+import org.springframework.security.web.webauthn.management.UserCredentialRepository;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+import static com.example.authserver.web.SoftwareAuthenticator.BE;
+import static com.example.authserver.web.SoftwareAuthenticator.UP;
+import static com.example.authserver.web.SoftwareAuthenticator.UV;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+/**
+ * パスキー（WebAuthn Level 3 §7.1 登録・§7.2 認証）の検証。正しい応答は通り、1か所でも違う応答は
+ * 登録しない・ログインさせない・署名カウンタを変えないことを確かめる（docs/harness.md §7.11）。
+ * 応答は {@link SoftwareAuthenticator} で作る（本物の認証器と同じ形・ES256・attestation は none）。
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(PasskeyVerificationTest.Clocks.class)
+class PasskeyVerificationTest {
+
+    private static final Duration LIFETIME = PasskeyRelyingPartyOperations.CHALLENGE_LIFETIME;
+    private static final String SECURITY_CONTEXT = HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY;
+
+    @TestConfiguration
+    static class Clocks {
+        @Bean
+        MutableClock clock() {
+            return new MutableClock(Instant.now());
+        }
+    }
+
+    /** challenge の期限を確かめるために進められる時計 */
+    static final class MutableClock extends Clock {
+        private volatile Instant now;
+
+        MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
+    @Autowired
+    MockMvc mvc;
+
+    @Autowired
+    UserRepository users;
+
+    @Autowired
+    PasswordEncoder encoder;
+
+    @Autowired
+    UserCredentialRepository credentials;
+
+    @Autowired
+    MutableClock clock;
+
+    private final ObjectMapper json = new ObjectMapper();
+    private String username;
+    private SoftwareAuthenticator authenticator;
+
+    @BeforeEach
+    void setUp() {
+        username = "pk-" + UUID.randomUUID();
+        users.save(new User(username, encoder.encode(UUID.randomUUID().toString()), true));
+        authenticator = new SoftwareAuthenticator();
+    }
+
+    // --- オプション ---
+
+    @Test
+    void 登録のオプションはattestationを求めず期限を示しUVは必須にしない() throws Exception {
+        JsonNode options = registrationOptions(new MockHttpSession());
+
+        assertThat(options.path("authenticatorSelection").path("userVerification").asText()).isEqualTo("preferred");
+        assertThat(options.path("attestation").asText()).isEqualTo("none");
+        assertThat(options.path("timeout").asLong()).isBetween(60_000L, 300_000L);
+        assertThat(options.path("challenge").asText()).isNotBlank();
+    }
+
+    @Test
+    void 認証のオプションは期限を示しUVは必須にしない() throws Exception {
+        JsonNode options = authenticationOptions(new MockHttpSession());
+
+        assertThat(options.path("userVerification").asText()).isEqualTo("preferred");
+        assertThat(options.path("timeout").asLong()).isBetween(60_000L, 300_000L);
+    }
+
+    @Test
+    void 登録済みのパスキーは次の登録のオプションのexcludeCredentialsに入る() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+
+        JsonNode excluded = registrationOptions(new MockHttpSession()).path("excludeCredentials");
+        assertThat(excluded).hasSize(1);
+        assertThat(excluded.get(0).path("id").asText()).isEqualTo(Bytes.fromBase64(
+                java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(authenticator.credentialId())).toBase64UrlString());
+    }
+
+    // --- 登録（WebAuthn Level 3 §7.1） ---
+
+    @Test
+    void 正しい応答なら登録し公開鍵とBEとBSを保存する() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+
+        CredentialRecord saved = stored();
+        assertThat(saved).isNotNull();
+        assertThat(saved.getPublicKey().getBytes()).isNotEmpty();
+        assertThat(saved.isUvInitialized()).isTrue();
+        // BE だけを立てて送った（BS は立てていない）。取り違えると落ちる
+        assertThat(saved.isBackupEligible()).isTrue();
+        assertThat(saved.isBackupState()).isFalse();
+    }
+
+    @Test
+    void 認証用のtypeの応答では登録しない() throws Exception {
+        assertNotRegistered(Response.registration().withType("webauthn.get"));
+    }
+
+    @Test
+    void 許していないoriginの応答では登録しない() throws Exception {
+        assertNotRegistered(Response.registration().withOrigin("https://evil.example"));
+    }
+
+    @Test
+    void 別のRP_IDのハッシュの応答では登録しない() throws Exception {
+        assertNotRegistered(Response.registration().withRpId("evil.example"));
+    }
+
+    @Test
+    void UVが立っていない応答でも登録しUVなしとして残す() throws Exception {
+        // UV は必須にしない（§7.11 Q5）。UV の無い認証器も登録でき、uv_initialized は false で残る
+        assertThat(register(Response.registration().withFlags(UP | BE))).isTrue();
+
+        assertThat(stored().isUvInitialized()).isFalse();
+    }
+
+    @Test
+    void UPが立っていない応答では登録しない() throws Exception {
+        assertNotRegistered(Response.registration().withFlags(UV | BE));
+    }
+
+    @Test
+    void 出していないchallengeの応答では登録しない() throws Exception {
+        assertNotRegistered(Response.registration().withChallenge("AAAAAAAAAAAAAAAAAAAAAA"));
+    }
+
+    @Test
+    void 期限を過ぎたchallengeでは登録しない() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String challenge = registrationOptions(session).path("challenge").asText();
+        clock.advance(LIFETIME.plusSeconds(1));
+
+        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isFalse();
+        assertThat(stored()).isNull();
+    }
+
+    @Test
+    void 登録のchallengeは1回しか使えない() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String challenge = registrationOptions(session).path("challenge").asText();
+        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isTrue();
+
+        SoftwareAuthenticator another = new SoftwareAuthenticator();
+        assertThat(postRegistration(session, another.registration(challenge, Response.registration()))).isFalse();
+        assertThat(credentials.findByCredentialId(new Bytes(another.credentialId()))).isNull();
+    }
+
+    @Test
+    void 失敗した登録のchallengeは正しい応答でも使えない() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String challenge = registrationOptions(session).path("challenge").asText();
+        assertThat(postRegistration(session, authenticator.registration(challenge,
+                Response.registration().withOrigin("https://evil.example")))).isFalse();
+
+        assertThat(postRegistration(session, authenticator.registration(challenge, Response.registration()))).isFalse();
+        assertThat(stored()).isNull();
+    }
+
+    // --- 認証（WebAuthn Level 3 §7.2） ---
+
+    @Test
+    void 正しい応答ならログインでき署名カウンタを更新する() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+        long before = stored().getSignatureCount();
+
+        MvcResult result = login(Response.assertion());
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+        assertThat(json.readTree(result.getResponse().getContentAsString()).path("authenticated").asBoolean()).isTrue();
+        // 失敗のテストが見る「セッションに認証が無い」の対照：成功ならここに入る（置き場所が変わったら、失敗のテストより先にここが落ちる）
+        assertThat(result.getRequest().getSession(false).getAttribute(SECURITY_CONTEXT)).isNotNull();
+        assertThat(stored().getSignatureCount()).isGreaterThan(before);
+    }
+
+    @Test
+    void 登録用のtypeの応答ではログインさせない() throws Exception {
+        assertNotLoggedIn(Response.assertion().withType("webauthn.create"));
+    }
+
+    @Test
+    void 許していないoriginの応答ではログインさせない() throws Exception {
+        assertNotLoggedIn(Response.assertion().withOrigin("https://evil.example"));
+    }
+
+    @Test
+    void 別のRP_IDのハッシュの応答ではログインさせない() throws Exception {
+        assertNotLoggedIn(Response.assertion().withRpId("evil.example"));
+    }
+
+    @Test
+    void UVが立っていない応答でもログインできる() throws Exception {
+        // UV は必須にしない（§7.11 Q5）。UP は必須のまま（UPが立っていない応答ではログインさせない）
+        assertThat(register(Response.registration().withFlags(UP | BE))).isTrue();
+
+        assertThat(login(Response.assertion().withFlags(UP | BE)).getResponse().getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void UPが立っていない応答ではログインさせない() throws Exception {
+        assertNotLoggedIn(Response.assertion().withFlags(UV | BE));
+    }
+
+    @Test
+    void 出していないchallengeの応答ではログインさせない() throws Exception {
+        assertNotLoggedIn(Response.assertion().withChallenge("AAAAAAAAAAAAAAAAAAAAAA"));
+    }
+
+    @Test
+    void 壊れた署名ではログインさせない() throws Exception {
+        assertNotLoggedIn(Response.assertion().withBrokenSignature());
+    }
+
+    @Test
+    void 期限を過ぎたchallengeではログインさせない() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+        long before = stored().getSignatureCount();
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        clock.advance(LIFETIME.plusSeconds(1));
+
+        MvcResult result = postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
+        assertThat(stored().getSignatureCount()).isEqualTo(before);
+    }
+
+    @Test
+    void 期限ちょうどのchallengeならログインできる() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        clock.advance(LIFETIME);
+
+        MvcResult result = postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void 認証のchallengeは1回しか使えない() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        assertThat(postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()))
+                .getResponse().getStatus()).isEqualTo(200);
+        long after = stored().getSignatureCount();
+
+        MvcResult replay = postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()));
+
+        assertThat(replay.getResponse().getStatus()).isEqualTo(401);
+        assertThat(stored().getSignatureCount()).isEqualTo(after);
+    }
+
+    @Test
+    void 失敗した認証のchallengeは正しい応答でも使えない() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+        long before = stored().getSignatureCount();
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        assertThat(postLogin(session, authenticator.assertion(challenge, userHandle(),
+                Response.assertion().withBrokenSignature())).getResponse().getStatus()).isEqualTo(401);
+
+        MvcResult retry = postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()));
+
+        assertThat(retry.getResponse().getStatus()).isEqualTo(401);
+        assertThat(stored().getSignatureCount()).isEqualTo(before);
+    }
+
+    // --- 道具 ---
+
+    private void assertNotRegistered(Response response) throws Exception {
+        assertThat(register(response)).isFalse();
+        assertThat(stored()).isNull();
+    }
+
+    private void assertNotLoggedIn(Response response) throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+        long before = stored().getSignatureCount();
+
+        MvcResult result = login(response);
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
+        assertThat(result.getRequest().getSession(false) == null
+                || result.getRequest().getSession(false).getAttribute(SECURITY_CONTEXT) == null).isTrue();
+        assertThat(stored().getSignatureCount()).isEqualTo(before);
+    }
+
+    private boolean register(Response response) throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String challenge = registrationOptions(session).path("challenge").asText();
+        return postRegistration(session, authenticator.registration(challenge, response));
+    }
+
+    private MvcResult login(Response response) throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        return postLogin(session, authenticator.assertion(challenge, userHandle(), response));
+    }
+
+    private JsonNode registrationOptions(MockHttpSession session) throws Exception {
+        return json.readTree(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()).with(user(username)))
+                .andReturn().getResponse().getContentAsString());
+    }
+
+    private JsonNode authenticationOptions(MockHttpSession session) throws Exception {
+        return json.readTree(mvc.perform(post("/webauthn/authenticate/options").session(session).with(csrf()))
+                .andReturn().getResponse().getContentAsString());
+    }
+
+    /**
+     * 登録を送る。Spring Security 6.4 の登録のフィルタは検証の失敗を例外のまま投げる（応答は 500 になる＝docs/harness.md §7.11 の残り）ので、
+     * 例外も「登録しなかった」として扱う。登録したかどうかは、呼び出し元が保存先を見て確かめる。
+     */
+    private boolean postRegistration(MockHttpSession session, String body) throws Exception {
+        try {
+            MvcResult result = mvc.perform(post("/webauthn/register").session(session).with(csrf()).with(user(username))
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+            return result.getResponse().getStatus() == 200;
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private MvcResult postLogin(MockHttpSession session, String body) throws Exception {
+        return mvc.perform(post("/login/webauthn").session(session).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+    }
+
+    private CredentialRecord stored() {
+        return credentials.findByCredentialId(new Bytes(authenticator.credentialId()));
+    }
+
+    private String userHandle() {
+        CredentialRecord record = stored();
+        return record == null ? null : record.getUserEntityUserId().toBase64UrlString();
+    }
+}

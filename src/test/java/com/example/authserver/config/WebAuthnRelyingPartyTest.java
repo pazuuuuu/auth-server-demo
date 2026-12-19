@@ -60,10 +60,12 @@ class WebAuthnRelyingPartyTest {
 
     @Test
     void SecurityConfigはRP_IDとoriginを作ったものから渡す() throws IOException {
-        // origin を本物で確かめるには署名つきの応答が要るので、渡し方を字面で見る（docs/harness.md §7.10）
+        // origin を比べることは PasskeyVerificationTest が振る舞いで確かめる。ここでは渡し方を字面で見る（docs/harness.md §7.10・§7.11）
         String source = Files.readString(Path.of("src/main/java/com/example/authserver/config/SecurityConfig.java"), StandardCharsets.UTF_8);
-        assertThat(source).contains(".rpId(relyingParty.id())", ".allowedOrigins(relyingParty.origin())")
-                .doesNotContain(".allowedOrigins(\"", ".rpId(\"");
+        // RP ID・origin は issuer から作った WebAuthnRelyingParty をそのまま検証の Bean に渡す（docs/harness.md §7.11）
+        assertThat(source).contains("WebAuthnRelyingParty.fromIssuer(authorizationServerSettings.getIssuer())",
+                        "PasskeyRelyingPartyOperations.create(userEntities, userCredentials, relyingParty,")
+                .doesNotContain(".allowedOrigins(", ".rpId(");
     }
 
     @Test
