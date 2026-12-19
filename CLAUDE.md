@@ -29,7 +29,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 
 ## ハーネス（ガイドとセンサー）
 
-全体像・判断の理由は `docs/harness.md`（v0.17＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA・パスキーの検証の異常系テストと `amr`。Q1〜Q3 とも案A）。
+全体像・判断の理由は `docs/harness.md`（v0.18＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA・パスキーの検証の異常系テストと `amr`・チャットでの指摘の口 `human`。Q1〜Q3 とも案A）。
 
 | | 計算系（決定的・速い） | 推論系（LLM の判断） |
 |---|---|---|
@@ -37,6 +37,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 | **センサー** | 規約テスト `AuthRulesTest`・カナリア `CanaryRulesTest`・対応表のチェック `RfcConformanceRulesTest`・`./mvnw verify` の全テスト・フックのテスト `.claude/hooks/tests/`・**CI**（PR と main への push） | `harness-reviewer` サブエージェント（読み取り専用） |
 
 - **Stop フック**：`src/`・`pom.xml` に未コミットの変更か main に無いコミットがあると、ターンを終える前に `./mvnw test -Dtest=*RulesTest` を流す。落ちたら**違反と直し方が返ってくるので、そのまま直す**。止めるのは2回まで
+- **チャットで利用者に指摘・訂正されたら**、その場で `python3 .claude/hooks/harness_events.py human --rule <ID> --note <1行の要約>` で記録する（不具合・取り違え・決めていない仕様・ガイドの穴。ルールID が当たらなければ `gap/<名前>`。**利用者の言葉は写さず要約**。`docs/harness.md` §7.12）
 - **PR の前は `/pre-pr`**：`./mvnw verify` → `harness-reviewer` → docs の同期 → **ガイドとセンサーの見直し（毎回。足す・直す候補を PR 説明に書く）**
 - **フックを変えたら** `.claude/hooks/tests/` にテストを足す（`python3 -m unittest discover -s .claude/hooks/tests`。CI の `build` でも流れる）
 - **CI**：指摘と結果は毎回アーティファクト `harness-events` に残る（main への push の失敗＝`main-red`）。**記録するのは `build` ジョブだけ**（`slo-rules` は記録しない。2026-10-17 利用者判断）

@@ -11,7 +11,7 @@
          slo-rules ジョブの結果は使わない（CLAUDE.md「記録するのは build ジョブだけ」）。fork からの実行はアーティファクトを読まない。
          pr・commit・run・attempt は API の値で上書きする（アーティファクトも外から来る文字列）。at は形を確かめ、違えば API の時刻。
          再実行（run_attempt が増えた）は build ジョブの結果から ci/result を作り直す（前の回のアーティファクトは使わない）
-      ② マージされた PR：説明の隠しブロック <!-- harness-events … --> の事象（stop・pre-pr・reviewer）と、pr/merged を1件
+      ② マージされた PR：説明の隠しブロック <!-- harness-events … --> の事象（stop・pre-pr・reviewer・human）と、pr/merged を1件
   harness_collect.py report --data <harness-data の作業ツリー> [--week YYYY-Www]
       reports/YYYY-Www.md を作る（既定は前の週）。数字は機械で出すだけ。改善の提案はしない（人か、後の段階で AI が読む）
 
@@ -30,7 +30,7 @@ import zipfile
 
 OUTCOMES = ("fixed", "allowed", "wontfix", "false-positive", "open")
 SEVERITIES = ("red", "yellow", "info")
-PR_BLOCK_SOURCES = ("stop", "pre-pr", "reviewer")
+PR_BLOCK_SOURCES = ("stop", "pre-pr", "reviewer", "human")  # human は v0.18（チャットでの利用者の指摘。harness_events.py human）
 # 段の順（前ほど安い）。漏れ率は「その指摘が初めて捕まった段」で数える
 STAGES = ("stop", "pre-pr", "reviewer", "ci", "human", "escape")
 META_RULES = ("ci/result", "harness/stop-block", "pr/merged")
@@ -423,7 +423,7 @@ def build_report(events, week):
     gaps = sorted(set(r.get("rule") for r in inweek if (r.get("rule") or "").startswith("gap/")))
     L += ["## 6. センサーの穴（`gap/*`）", ""] + (["- `{0}`".format(g) for g in gaps] or ["- なし"])
     L += ["", "## 7. この数字の限界", "",
-          "- 人のレビュー（human）とマージ後の不具合（escape）は、まだ自動では集めていない（docs/harness.md §8）",
+          "- 人のレビュー（human）は、チャットでの指摘を PR の隠しブロックに入れたものだけ（PR のレビューコメントは未収集）。マージ後の不具合（escape）は、まだ集めていない（docs/harness.md §8）",
           "- Stop フックの事象は、PR 説明の隠しブロックに移したものだけが入る（PR を作らずに終わったセッションの分は無い）",
           "- CI のアーティファクトは30日で消える。消えた実行は ci/result だけを実行の情報から作っている（違反の中身は無い）", ""]
     return "\n".join(L)

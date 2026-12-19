@@ -186,14 +186,14 @@ class CollectTest(CollectTestCase):
         self.collect()
         rows = self.events()
         self.assertEqual([(r["source"], r["rule"]) for r in rows],
-                         [("stop", "log/stdout"), ("reviewer", "review/x"), ("pre-pr", "unknown"), ("github", "pr/merged")])
+                         [("stop", "log/stdout"), ("reviewer", "review/x"), ("human", "gap/y"), ("pre-pr", "unknown"), ("github", "pr/merged")])
         self.assertTrue(all(r["pr"] == 5 for r in rows))
         rv = rows[1]
         self.assertEqual(rv["outcome"], "open")
         self.assertEqual(len(rv["note"]), 300)
         self.assertNotIn("Bad-Key", rv)
         self.assertNotIn("nested", rv)
-        self.assertEqual((rows[3]["commit"], rows[3]["at"]), ("aaaaaaa", "2026-12-08T02:00:00Z"))
+        self.assertEqual((rows[4]["commit"], rows[4]["at"]), ("aaaaaaa", "2026-12-08T02:00:00Z"))
 
     def test_外から来たatは形を確かめ_events_の外にファイルを作らない(self):
         body = "<!-- harness-events\n" + jl(
@@ -289,6 +289,16 @@ class ReportTest(CollectTestCase):
         self.assertIn("| 計 | 4 | |", text)
         self.assertIn("- `csrf/disable` A.java", text)
         self.assertIn("| `review/a` | 2 | 1（50%） |", text)
+
+    def test_チャットでの利用者の指摘はhumanの段で漏れに数える(self):
+        # v0.18：センサーでなく人が見つけたもの（harness_events.py human）。reviewer で同じものが捕まっていれば reviewer に数える
+        self.write_events(
+            {"at": "2026-12-08T01:00:00Z", "source": "human", "rule": "gap/unbacked-spec", "id": "H1", "pr": 5, "outcome": "fixed"},
+            {"at": "2026-12-08T01:00:00Z", "source": "reviewer", "rule": "review/a", "id": "r1-R1", "pr": 5, "outcome": "fixed"},
+            {"at": "2026-12-08T02:00:00Z", "source": "github", "rule": "pr/merged", "pr": 5, "commit": "aaaaaaa"})
+        text = self.report()
+        self.assertIn("| reviewer | 1 | 50% |", text)
+        self.assertIn("| human | 1 | 50% |", text)
 
     def test_APIから作っていないci_resultとpr_mergedはレポートで数えない(self):
         self.write_events(

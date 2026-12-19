@@ -57,6 +57,7 @@ python3 .claude/hooks/harness_events.py reviewer target/harness/review/report.md
 
 改善ループを回すため、PR のたびに**この作業で分かったこと**から、ガイドとセンサーに足す・直すべきものが無いかを確かめる。
 
+- [ ] この作業中に**チャットで利用者に指摘・訂正されたもの**を `harness_events.py human` で記録したか（漏れていたらここで足す。`docs/harness.md` §7.12）。それらも下の「センサーが捕まえなかったもの」に含めて考える
 - [ ] 1.・2. で落ちた・指摘されたもののうち、**今のセンサーが捕まえなかった（または偶然捕まえた）もの**は無いか → 字面で判定できるなら `AuthRules`（＋`CanaryRulesTest` の見本）、判断が要るなら `harness-reviewer` の観点（§3.2）の候補にする
 - [ ] 作業中に**ガイドが古い・足りない・迷った**ところは無いか（`CLAUDE.md`・`docs/`・このスキル・フック）
 - [ ] 入れた振る舞いが、**決めてもらった判断か仕様の要件**に結びついているか（自分の解釈で足した制限・仕様が無いか。利用者に見える振る舞いなら判断を仰ぐ）
@@ -75,7 +76,7 @@ python3 .claude/hooks/harness_events.py reviewer target/harness/review/report.md
 - 説明の**最後**に記録の隠しブロックを貼る（reviewer の各項目の扱いを `--outcome` で渡す）：
 
   ```bash
-  python3 .claude/hooks/harness_events.py pr-block --outcome R1=fixed,Y1=wontfix
+  python3 .claude/hooks/harness_events.py pr-block --outcome R1=fixed,Y1=wontfix,H1=fixed   # H…＝human（チャットでの指摘）
   ```
 
 - ★**public リポジトリ**：PR 説明・コメント・記録に秘密情報や個人情報を入れない
