@@ -78,7 +78,7 @@
 
 | 観点ID | 見ること | 今の気になる点（v0.1） |
 |---|---|---|
-| `review/auth-enumeration` | 利用者の有無が応答・時間差で漏れないか | `createToken` は存在しない利用者で即 `null`（メール送信の分だけ時間差が出る） |
+| `review/auth-enumeration` | 利用者の有無が応答・時間差で漏れないか。失敗の一部だけ応答を変えたとき、残りの失敗との違いで漏れないか（v0.24） | `createToken` は存在しない利用者で即 `null`（メール送信の分だけ時間差が出る） |
 | `review/reset-token` | 再設定トークンの強さ・保存（ハッシュで持つか）・一回限り・失効・他セッションの無効化 | ~~平文で in-memory の Map に保持~~→ v0.5 で DB にハッシュで保持・利用者ごとに1本（`docs/SLO.md` §7）。再設定後に既存のセッション・トークンを失効させていない |
 | `review/key-management` | 署名鍵の生成・保管・ローテーション | ~~起動ごとに RSA 鍵を生成~~→ v0.5 で環境変数 `JWT_SIGNING_KEY` から読む・kid はサムプリント・旧鍵を JWKS に並べられる（`docs/SLO.md` §7）。`app.jwt.allow-ephemeral-key` を本番で true にする抜け道は残る |
 | `review/authn-context` | `acr`・`amr` の決め方が確かか | ~~クラス名に `WebAuthn` を含むかで判定（壊れやすい）~~→ v0.12 で型（`WebAuthnAuthentication`）で判定し、パスワード・パスキーそれぞれのテストを足した（§7.8）。~~`amr` は出していない~~→ v0.17 で RFC 8176 の値で出す（§7.11 Q2） |
@@ -524,14 +524,22 @@ CVE-2026-47841（[Spring のアドバイザリ](https://spring.io/security/cve-2
   | 案 | 中身 | 結果 |
   |---|---|---|
   | **A（採用）** | `PasskeyRelyingPartyOperations` が検証の失敗（webauthn4j の `VerificationException`・`DataConversionException` と期限切れ）だけを `PasskeyRegistrationRejectedException` に包み、`PasskeyRegistrationRejectedFilter`（`POST /webauthn/register` だけ）がその型だけを 400 にする | 何を「利用者の誤り」とするかを1か所で決められる。保存の失敗などほかの例外は 500 のまま（故障を隠さない） |
-  | B | `POST /webauthn/register` で出た例外をすべて 400 にする | 作るのは小さいが、DB の故障なども 4xx に見え、SLO の 5xx に数えられなくなる |
+  | B | `POST /webauthn/register` で出た例外をすべて 400 にする | 作るのは小さいが、DB の故障なども利用者の誤り（4xx）に隠れ、故障に気づけなくなる（登録の窓口は SLI の CUJ の外＝`SliMetricsFilter` では数えていない） |
   | C | 何もしない（500 のまま） | 作らなくてよいが、5xx に利用者の誤りが混ざる。Spring が直すのを待つ |
 
 - 応答：400・`application/json`・本文 `{"success":false}`（Spring の成功の応答 `{"success":true}` と同じ形）。どの検査で落ちたかは返さない（攻撃の試みに手がかりを渡さない）。理由はサーバのログ（INFO）にだけ出す。`index.html` と Spring の既定の登録画面は、どちらも `response.ok` だけを見るので、画面の手当ては要らない
+- 検証より前の断り（harness-reviewer 1周目の Y1・Y2 で見つけ、この版で直した。どちらも本物の要求で 500 になるのを確かめた）：
+  - 登録済みの credentialId：Spring は検証の前に `IllegalArgumentException` で断る（500）。ほかの失敗だけ 400 にすると、登録済みかどうかが応答の違いで分かる。そこで `PasskeyRelyingPartyOperations` が先に保存先を引き、同じ 400・同じ本文で断る（問い合わせが1回増える。Spring 側でも同じ確かめが残る）
+  - 検証に要る項目（`rawId`・`attestationObject`・`clientDataJSON`）が欠けた本文：Spring の中で NPE（500）になる。先に有無を見て断る
+  - `IllegalArgumentException` をまとめて包む案は採らない（Spring の `Assert` 由来のサーバ側の誤りまで 400 に隠す）
 - 認証（ログイン）の失敗は前から 401（`WebAuthnAuthenticationFilter` が認証の失敗として扱う）。この版では変えていない。自前の期限切れの確かめも、認証の側は今までどおり `IllegalArgumentException` を投げる
 - センサーの穴：`PasskeyVerificationTest` の要求を送るヘルパーが例外を捕まえて「登録しなかった」に読み替えていたため、500 になることがテストに見えなかった。ヘルパーは状態コードを返すようにし、断る7件は 400 を、通す件は 200 を確かめる（§7.3 にも書いた）
-- テスト：`PasskeyVerificationTest`（断る7件が 400 で保存しない・`検証で落とした登録は400と成否だけを返し理由を書かない`・`読めないattestationObjectの応答も400で断り登録しない`）、`PasskeyRegistrationRejectedFilterTest`（登録の窓口で検証に落ちたら 400／登録の窓口でもほかの例外はそのまま投げる／登録の窓口でなければ検証の例外も変えない）
-- わざと破って確かめた（surefire の報告で狙ったテストが落ちたのを見た）：包まずにそのまま投げる → 7件／期限切れを `IllegalArgumentException` に戻す → 1件／フィルタを外す → 8件／フィルタがすべての例外を捕まえる → ほかの例外の1件／すべての窓口で捕まえる → 窓口でない1件／本文に理由を書く → 本文の2件／状態を 500 にする → 9件／`DataConversionException` を包まない → 読めない attestationObject の1件
+- テスト：`PasskeyVerificationTest`（断る7件が 400 で保存しない・`検証で落とした登録は400と成否だけを返し理由を書かない`・`読めないattestationObjectの応答も400で断り登録しない`・`登録済みのcredentialIdの応答は400で断り上書きしない`・`欠けた項目のある応答は400で断り登録しない`）、`PasskeyRelyingPartyOperationsTest`（検証の例外は原因を付けて包む／サーバ側の例外は包まずそのまま投げる／期限を過ぎた登録は検証に回さない）、`PasskeyRegistrationRejectedFilterTest`（登録の窓口で検証に落ちたら 400／登録の窓口でもほかの例外はそのまま投げる／登録の窓口でなければ検証の例外も変えない）
+- わざと破って確かめた（surefire の報告で狙ったテストが落ちたのを見た。3つのテストのクラスをまとめて流した件数）：包まずにそのまま投げる → 9件／期限切れを `IllegalArgumentException` に戻す → 2件／フィルタを外す → 11件／フィルタがすべての例外を捕まえる → ほかの例外の1件／すべての窓口で捕まえる → 窓口でない1件／本文に理由を書く → 本文の2件／状態を 500 にする → 12件／`DataConversionException` を包まない → 読めない attestationObject の1件／包む例外を `RuntimeException` に広げる → サーバ側の例外の1件（Y3。要求のテストでは捕まらず、単体のテストだけが捕まえる）／登録済みの確かめを外す → 1件／欠けた項目の確かめを外す → 1件
+- `harness-reviewer`（1周目）：🔴0件・🟡6件。Y1（登録済みの credentialId が 500 で、応答の違いから登録済みかが分かる）・Y2（欠けた本文が 500）・Y3（包む範囲を広げても落ちるテストが無い・件数の数え違い）・Y4（古い Javadoc の消し忘れ）・Y5（登録の窓口は SLI で数えていないのに「SLO の 5xx」と書いた）・Y6（対応表に方針とテストが無い）を、すべてこの版で直した
+- ガイドとセンサーの見直し（この PR の 3.5）：
+  - 500 が見えなかったのは、テストの道具が例外を握っていたため。§7.3 と `CLAUDE.md` に「道具で例外を読み替えず、状態コードで確かめる」を足した。字面の規約（テストのコードの `catch` を落とす）は、例外を包み直すだけの正しい `catch` と見分けにくいので入れない（同じ形を見つけたら規約を考える）。今、テストのコードで握っているところは無い
+  - 登録済みの ID で応答が分かれること（Y1）は reviewer だけが捕まえた。`review/auth-enumeration` の観点に「失敗の一部だけ応答を変えたとき、残りの失敗との違い」を足した（`.claude/agents/harness-reviewer.md`・§3.2）
 - 残り：
   - Spring Security 7 に移るとき、登録のフィルタが検証の例外を自分で 400 にするようになっていれば、このフィルタは外せる（外しても上のテストが通るかで確かめる）
 

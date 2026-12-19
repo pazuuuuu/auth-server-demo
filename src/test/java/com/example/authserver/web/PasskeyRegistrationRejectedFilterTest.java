@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 400 に変えるのは「登録の窓口」で「検証で落とした」ときだけ（docs/harness.md §7.18）。
- * 広げると、サーバの故障まで利用者の誤り（4xx）に見え、SLO の 5xx に数えられなくなる。
+ * 広げると、サーバの故障まで利用者の誤り（4xx）に見え、故障に気づけなくなる。
  */
 class PasskeyRegistrationRejectedFilterTest {
 

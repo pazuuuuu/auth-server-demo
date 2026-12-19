@@ -242,6 +242,39 @@ class PasskeyVerificationTest {
     }
 
     @Test
+    void 登録済みのcredentialIdの応答は400で断り上書きしない() throws Exception {
+        assertThat(register(Response.registration())).isEqualTo(OK);
+        CredentialRecord before = stored();
+
+        // 同じ認証器（同じ credentialId）で、新しいオプションに対してもう一度送る
+        assertThat(register(Response.registration().withFlags(UP | BE))).isEqualTo(REJECTED);
+
+        CredentialRecord after = stored();
+        assertThat(after.getPublicKey().getBytes()).isEqualTo(before.getPublicKey().getBytes());
+        assertThat(after.isUvInitialized()).isEqualTo(before.isUvInitialized());
+    }
+
+    @Test
+    void 欠けた項目のある応答は400で断り登録しない() throws Exception {
+        for (String missing : new String[] {"attestationObject", "clientDataJSON"}) {
+            MockHttpSession session = new MockHttpSession();
+            String challenge = registrationOptions(session).path("challenge").asText();
+            ObjectNode body = (ObjectNode) json.readTree(authenticator.registration(challenge, Response.registration()));
+            ((ObjectNode) body.path("publicKey").path("credential").path("response")).remove(missing);
+
+            assertThat(postRegistration(session, body.toString())).as(missing).isEqualTo(REJECTED);
+            assertThat(stored()).isNull();
+        }
+        MockHttpSession session = new MockHttpSession();
+        String challenge = registrationOptions(session).path("challenge").asText();
+        ObjectNode body = (ObjectNode) json.readTree(authenticator.registration(challenge, Response.registration()));
+        ((ObjectNode) body.path("publicKey").path("credential")).remove("rawId");
+
+        assertThat(postRegistration(session, body.toString())).as("rawId").isEqualTo(REJECTED);
+        assertThat(stored()).isNull();
+    }
+
+    @Test
     void 登録のchallengeは1回しか使えない() throws Exception {
         MockHttpSession session = new MockHttpSession();
         String challenge = registrationOptions(session).path("challenge").asText();
@@ -597,10 +630,6 @@ class PasskeyVerificationTest {
                 .andReturn().getResponse().getContentAsString());
     }
 
-    /**
-     * 登録を送る。Spring Security 6.4 の登録のフィルタは検証の失敗を例外のまま投げる（応答は 500 になる＝docs/harness.md §7.11 の残り）ので、
-     * 例外も「登録しなかった」として扱う。登録したかどうかは、呼び出し元が保存先を見て確かめる。
-     */
     /**
      * 登録の応答の状態コード。検証で落ちた例外は握りつぶさない（握ると、本番で 500 になる失敗もテストでは「登録しなかった」で通ってしまう＝§7.18）。
      */

@@ -1,6 +1,8 @@
 package com.example.authserver.config;
 
 import org.springframework.security.web.webauthn.api.AttestationConveyancePreference;
+import org.springframework.security.web.webauthn.api.AuthenticatorAttestationResponse;
+import org.springframework.security.web.webauthn.api.PublicKeyCredential;
 import org.springframework.security.web.webauthn.api.Bytes;
 import org.springframework.security.web.webauthn.api.CredentialRecord;
 import org.springframework.security.web.webauthn.api.PublicKeyCredentialCreationOptions;
@@ -12,6 +14,7 @@ import org.springframework.security.web.webauthn.management.PublicKeyCredentialC
 import org.springframework.security.web.webauthn.management.PublicKeyCredentialRequestOptionsRequest;
 import org.springframework.security.web.webauthn.management.PublicKeyCredentialUserEntityRepository;
 import org.springframework.security.web.webauthn.management.RelyingPartyAuthenticationRequest;
+import org.springframework.security.web.webauthn.management.RelyingPartyPublicKey;
 import org.springframework.security.web.webauthn.management.RelyingPartyRegistrationRequest;
 import org.springframework.security.web.webauthn.management.UserCredentialRepository;
 import org.springframework.security.web.webauthn.management.WebAuthnRelyingPartyOperations;
@@ -36,7 +39,7 @@ import java.util.function.UnaryOperator;
  *   <li>challenge に期限を付ける（既定はオプションに timeout を書くだけで、サーバは期限を確かめない）。
  *       challenge の先頭 8 バイトに発行した時刻を入れ、検証の前に {@link #CHALLENGE_LIFETIME} を過ぎていないかを見る。
  *       比べる challenge はサーバのセッションに置いたオプションのもの（利用者は書き換えられない）なので、時刻を別に保存しなくてよい</li>
- *   <li>登録の検証の失敗（応答が検証に通らない・読めない・期限切れ）は {@link PasskeyRegistrationRejectedException} に包む。
+ *   <li>登録の検証の失敗（応答が検証に通らない・読めない・項目が欠けている・登録済み・期限切れ）は {@link PasskeyRegistrationRejectedException} に包む。
  *       Spring の登録のフィルタはこれを捕まえないため、{@code PasskeyRegistrationRejectedFilter} が 400 にする（docs/harness.md §7.18）</li>
  * </ul>
  * challenge を1回で消すのは Spring のフィルタ（読み出した時点でセッションから消す）に任せている。
@@ -51,15 +54,18 @@ public final class PasskeyRelyingPartyOperations implements WebAuthnRelyingParty
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final WebAuthnRelyingPartyOperations delegate;
+    private final UserCredentialRepository userCredentials;
     private final Clock clock;
     private final UnaryOperator<String> displayNameOf;
 
-    PasskeyRelyingPartyOperations(WebAuthnRelyingPartyOperations delegate, Clock clock) {
-        this(delegate, clock, UnaryOperator.identity());
+    PasskeyRelyingPartyOperations(WebAuthnRelyingPartyOperations delegate, UserCredentialRepository userCredentials, Clock clock) {
+        this(delegate, userCredentials, clock, UnaryOperator.identity());
     }
 
-    PasskeyRelyingPartyOperations(WebAuthnRelyingPartyOperations delegate, Clock clock, UnaryOperator<String> displayNameOf) {
+    PasskeyRelyingPartyOperations(WebAuthnRelyingPartyOperations delegate, UserCredentialRepository userCredentials, Clock clock,
+            UnaryOperator<String> displayNameOf) {
         this.delegate = delegate;
+        this.userCredentials = userCredentials;
         this.clock = clock;
         this.displayNameOf = displayNameOf;
     }
@@ -80,7 +86,7 @@ public final class PasskeyRelyingPartyOperations implements WebAuthnRelyingParty
         operations.setCustomizeRequestOptions((options) -> options
                 .challenge(newChallenge(clock))
                 .timeout(CHALLENGE_LIFETIME));
-        return new PasskeyRelyingPartyOperations(operations, clock, displayNameOf);
+        return new PasskeyRelyingPartyOperations(operations, userCredentials, clock, displayNameOf);
     }
 
     @Override
@@ -114,12 +120,29 @@ public final class PasskeyRelyingPartyOperations implements WebAuthnRelyingParty
         if (!isFresh(request.getCreationOptions().getChallenge())) {
             throw new PasskeyRegistrationRejectedException("The challenge has expired", null);
         }
+        rejectIncomplete(request);
+        // 登録済みの credentialId は、Spring が検証の前に IllegalArgumentException で断る（500 になる）。先にここで断り、
+        // ほかの失敗と同じ 400・同じ本文にする（登録済みかどうかが応答で分からないように＝§7.18）
+        if (userCredentials.findByCredentialId(request.getPublicKey().getCredential().getRawId()) != null) {
+            throw new PasskeyRegistrationRejectedException("The credential is already registered", null);
+        }
         try {
             return delegate.registerCredential(request);
         }
         catch (VerificationException | DataConversionException ex) {
             // 送られてきた応答が検証に通らない・読めない（§7.18）。保存の失敗などサーバ側の例外は包まない
             throw new PasskeyRegistrationRejectedException(ex.getMessage(), ex);
+        }
+    }
+
+    /** 送られてきた応答に、検証に要る項目（rawId・attestationObject・clientDataJSON）があるか。無いと Spring の中で NPE（500）になる */
+    private static void rejectIncomplete(RelyingPartyRegistrationRequest request) {
+        RelyingPartyPublicKey publicKey = request.getPublicKey();
+        PublicKeyCredential<AuthenticatorAttestationResponse> credential = publicKey == null ? null : publicKey.getCredential();
+        AuthenticatorAttestationResponse response = credential == null ? null : credential.getResponse();
+        if (response == null || credential.getRawId() == null || response.getAttestationObject() == null
+                || response.getClientDataJSON() == null) {
+            throw new PasskeyRegistrationRejectedException("The registration response is incomplete", null);
         }
     }
 
