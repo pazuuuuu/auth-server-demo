@@ -24,6 +24,7 @@
                 You can register multiple passkeys for different devices (e.g., Touch ID, Face ID).
             </p>
             <div id="message" style="margin-top: 10px;"></div>
+            <p th:if="${param.reauthenticated}" style="color: green;">Password confirmed. You can register a passkey now.</p>
         </div>
     </div>
 
@@ -43,6 +44,11 @@
                     }
                 });
 
+                if (optionsResponse.status === 403) {
+                    // 直近にログインしていなければ、パスワードを入れ直してから登録する（直近5分以内のログインなら省く）
+                    window.location.href = '/reauthenticate';
+                    return;
+                }
                 if (!optionsResponse.ok) {
                     throw new Error('Failed to get options');
                 }
