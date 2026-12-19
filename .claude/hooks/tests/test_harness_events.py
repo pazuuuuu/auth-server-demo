@@ -1,7 +1,7 @@
 """harness_events.py（事象の口）のテスト。docs/harness.md §2・§7.1。
 
 守ること：CI の結果を毎回1件残し、main への push の失敗は main-red／Stop・pre-pr は同じブランチ・同じ出どころで
-同じ指紋を重ねない／reviewer は周回ごとに id を分ける／PR 説明の隠しブロックは "-->" で壊れない。
+同じ指紋を重ねない／reviewer は周回ごとに id を分ける／human は形を確かめ H1… で数える／PR 説明の隠しブロックは "-->" で壊れない。
 """
 import json
 import os
@@ -159,6 +159,49 @@ class HarnessEventsTest(RepoTestCase):
         report = self.put("target/harness/review/report.md", '```jsonl\n{"id":"R1"}\nnot json\n{"id":"Y1"}\n```\n')
         self.assertEqual(self.events("reviewer", report)[0], 0)
         self.assertEqual([r["id"] for r in self.store()], ["r1-R1", "r1-Y1"])
+
+    # --- human（v0.18。チャットでの利用者の指摘） ---
+
+    def test_humanはブランチごとにH1から数え_outcomeはopenで記録する(self):
+        self.events("reviewer", self.report({"id": "R1"}))  # human 以外の行は数えない
+        self.assertEqual(self.events("human", "--rule", "gap/unbacked-spec", "--note", "決めていない仕様を入れた",
+                                     "--file", "src/A.java", "--severity", "red")[0], 0)
+        self.assertEqual(self.events("human", "--rule", "review/rfc-conformance", "--note", "要約")[0], 0)
+        self.git("checkout", "-q", "-b", "feat/x")
+        self.assertEqual(self.events("human", "--rule", "gap/x", "--note", "別のブランチ")[0], 0)
+        rows = [r for r in self.store() if r["source"] == "human"]
+        self.assertEqual(len(self.store()), 4)
+        self.assertEqual([(r["id"], r["rule"], r["severity"], r["outcome"]) for r in rows],
+                         [("H1", "gap/unbacked-spec", "red", "open"), ("H2", "review/rfc-conformance", "yellow", "open"),
+                          ("H1", "gap/x", "yellow", "open")])
+        self.assertEqual(rows[0]["file"], "src/A.java")
+        self.assertNotIn("file", rows[1])
+
+    def test_humanは形の違う値を書かずに失敗にする(self):
+        for args in (("--note", "要約"),                                   # ルールID が無い
+                     ("--rule", "bad rule", "--note", "要約"),              # 空白
+                     ("--rule", "gap/x"),                                 # 要約が無い
+                     ("--rule", "gap/x", "--note", "1行目\n2行目"),       # 複数行
+                     ("--rule", "gap/x", "--note", "n" * 301),            # 長すぎる
+                     ("--rule", "gap/x", "--note", "要約\tタブ"),          # 制御文字
+                     ("--rule", "gap/x", "--note", "要約", "--severity", "high"),
+                     ("--rule", "gap/x", "--note", "--file"),             # 値の書き忘れで次のオプションを値に取らない
+                     ("--rule", "gap/x", "--note", "要約", "--severity", "--file", "A.java"),
+                     ("--rule", "gap/x", "--note", "要約", "--file", "/home/u/A.java"),   # 絶対パス
+                     ("--rule", "gap/x", "--note", "要約", "--file", "~/A.java"),
+                     ("--rule", "gap/x", "--note", "要約", "--file", "src/../../A.java"),  # 外へ出る
+                     ("--rule", "gap/x", "--note", "要約", "--file", "C:/A.java"),
+                     ("--rule", "gap/x", "--note", "要約", "--file", "f" * 201)):
+            code, _, err = self.events("human", *args)
+            self.assertEqual(code, 2, args)
+            self.assertIn("[harness]", err)
+        self.assertEqual(self.store(), [])
+
+    def test_pr_blockはhumanを指定のoutcomeにし_指定が無ければopenのまま(self):
+        self.events("human", "--rule", "gap/a", "--note", "一つ目")
+        self.events("human", "--rule", "gap/b", "--note", "二つ目")
+        _, rows = self.pr_block("--outcome", "H1=fixed")
+        self.assertEqual({r["id"]: (r["source"], r["outcome"]) for r in rows}, {"H1": ("human", "fixed"), "H2": ("human", "open")})
 
     # --- pr-block ---
 

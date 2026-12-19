@@ -57,9 +57,11 @@ python3 .claude/hooks/harness_events.py reviewer target/harness/review/report.md
 
 改善ループを回すため、PR のたびに**この作業で分かったこと**から、ガイドとセンサーに足す・直すべきものが無いかを確かめる。
 
+- [ ] この作業中に**チャットで利用者に指摘・訂正されたもの**を `harness_events.py human` で記録したか（漏れていたらここで足す。`docs/harness.md` §7.12）。それらも下の「センサーが捕まえなかったもの」に含めて考える
 - [ ] 1.・2. で落ちた・指摘されたもののうち、**今のセンサーが捕まえなかった（または偶然捕まえた）もの**は無いか → 字面で判定できるなら `AuthRules`（＋`CanaryRulesTest` の見本）、判断が要るなら `harness-reviewer` の観点（§3.2）の候補にする
 - [ ] 作業中に**ガイドが古い・足りない・迷った**ところは無いか（`CLAUDE.md`・`docs/`・このスキル・フック）
 - [ ] 入れた振る舞いが、**決めてもらった判断か仕様の要件**に結びついているか（自分の解釈で足した制限・仕様が無いか。利用者に見える振る舞いなら判断を仰ぐ）
+- [ ] **前の判断・前の振る舞いを変えた**なら、その判断の記録（`docs/harness.md` の判断表・「わざと破って確かめた」・テスト）を**行を切らずに全文で**確かめ、上書きでなく新しい判断として足したか（v0.18 で §8.4 を見落とした）
 - [ ] 入れたものが、既存の規約・観点・対応表（`docs/rfc-conformance.md`）の**範囲の外**に出ていないか（観点の説明を広げる必要は無いか）
 - [ ] 候補が無ければ「なし」と書く。候補は PR 説明の「ガイドとセンサーの見直し」に、**案・メリット・デメリット・推奨**で並べる。小さく戻せるものはこの PR で入れてよい。判断が要るものは「判断を仰ぎたい点」に書く
 - `harness-reviewer` をサブエージェントとして呼べない環境（クラウドのセッションで定義が読み込まれない等）では、汎用のエージェントに `.claude/agents/harness-reviewer.md` を読ませて同じ手順・形式で頼む（読み取り専用・編集しないことを明示する）
@@ -75,7 +77,7 @@ python3 .claude/hooks/harness_events.py reviewer target/harness/review/report.md
 - 説明の**最後**に記録の隠しブロックを貼る（reviewer の各項目の扱いを `--outcome` で渡す）：
 
   ```bash
-  python3 .claude/hooks/harness_events.py pr-block --outcome R1=fixed,Y1=wontfix
+  python3 .claude/hooks/harness_events.py pr-block --outcome R1=fixed,Y1=wontfix,H1=fixed   # H…＝human（チャットでの指摘）
   ```
 
 - ★**public リポジトリ**：PR 説明・コメント・記録に秘密情報や個人情報を入れない

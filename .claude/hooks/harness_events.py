@@ -18,10 +18,14 @@
   harness_events.py reviewer <harness-reviewer の報告ファイル>
       報告の末尾の ```jsonl ブロックを .git/harness/events.jsonl へ移す（mvn clean・rm -rf で消えない）。
       周回ごとに id を r<周回>-<R1|Y1> にする（2周目の R1 は別の指摘なので混ぜない）。
+  harness_events.py human --rule <ルールID> --note <1行の要約> [--file <パス>] [--severity red|yellow|info]
+      （v0.18）利用者がチャットで指摘・訂正したこと（センサーでなく人が見つけたもの）を1件記録する。id はブランチごとに H1, H2…。
+      ★public：利用者の言葉を写さず、何が起きたかの要約にする。ルールID は既存のもの（review/… 等）か、どれにも当たらなければ gap/<短い名前>（センサーの穴。§2 の事象の形）。
   harness_events.py pr-block [--outcome R1=fixed,Y2=wontfix]
-      PR 説明に貼る隠しブロック（<!-- harness-events … -->）を出す。中身はこのブランチの Stop・pre-pr・reviewer の
-      事象。--outcome の R1 は最後の周回の R1（r2-R1 のように周回を付けても指せる）。指定の無いものは、
+      PR 説明に貼る隠しブロック（<!-- harness-events … -->）を出す。中身はこのブランチの Stop・pre-pr・reviewer・human の
+      事象（human は v0.18 から）。--outcome の R1 は最後の周回の R1（r2-R1 のように周回を付けても指せる）。指定の無いものは、
       Stop・pre-pr の違反と前の周回の reviewer の指摘は fixed（PR を出す時点で緑＝直した）、最後の周回は open。
+      human は H1 のように id で指す。指定が無ければ open（直したかは人の指摘なので、決めて渡す）。
       収集ルーチンはこのブロックを PR 説明から読む。
 
 outcome は列挙（fixed|allowed|wontfix|false-positive|open）だけを使う。CI の結果や止めた／警告した、の
@@ -228,13 +232,58 @@ def cmd_reviewer(root, report_path):
     return 0
 
 
+RULE_ID = re.compile(r"^[A-Za-z0-9_./-]{1,80}$")
+SEVERITIES = ("red", "yellow", "info")
+MAX_NOTE = 300
+MAX_FILE = 200
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # 改行・タブ・ESC など。1行の要約に入れない
+
+
+def repo_relative(path):
+    """--file はリポジトリ内の相対パスだけ（ホームや外のパス・個人の環境名を記録に残さない）。"""
+    if not path or len(path) > MAX_FILE or CONTROL.search(path):
+        return False
+    if path.startswith(("/", "~", "\\")) or re.match(r"^[A-Za-z]:", path):
+        return False
+    return ".." not in re.split(r"[/\\]", path)
+
+
+def cmd_human(root, rule, note, path=None, severity="yellow"):
+    """利用者の指摘を1件記録する。形の違う値は書かずに失敗にする（収集の側でも同じ形で絞る）。"""
+    if not rule or not RULE_ID.match(rule):
+        sys.stderr.write("[harness] --rule はルールID の形（英数字と ./_-・80字まで）で渡す\n")
+        return 2
+    if not note or not note.strip() or CONTROL.search(note) or len(note) > MAX_NOTE:
+        sys.stderr.write("[harness] --note は1行・{0}字までの要約で渡す（利用者の言葉を写さない）\n".format(MAX_NOTE))
+        return 2
+    if severity not in SEVERITIES:
+        sys.stderr.write("[harness] --severity は red|yellow|info\n")
+        return 2
+    if path is not None and not repo_relative(path):
+        sys.stderr.write("[harness] --file はリポジトリ内の相対パス（/ や ~ で始めず ..・制御文字を含まない・{0}字まで）で渡す\n".format(MAX_FILE))
+        return 2
+    store = local_store(root)
+    if not store:
+        return 1
+    branch = git(root, ["rev-parse", "--abbrev-ref", "HEAD"])
+    n = 1 + sum(1 for r in read_jsonl(store) if r.get("source") == "human" and r.get("branch") == branch)
+    row = {"id": "H{0}".format(n), "rule": rule, "severity": severity, "note": note.strip(), "outcome": "open"}
+    if path:
+        row["file"] = path
+    append_jsonl(store, [enrich(row, "human", branch, git(root, ["rev-parse", "--short", "HEAD"]))])
+    print("[harness] human の事象 {0} を記録した".format(row["id"]))
+    return 0
+
+
 def cmd_pr_block(root, outcomes):
     branch = git(root, ["rev-parse", "--abbrev-ref", "HEAD"])
     rows = [r for r in read_jsonl(local_store(root) or "") if r.get("branch") == branch]
     last = max([r.get("round", 0) for r in rows if r.get("source") == "reviewer"] or [0])
     print("<!-- harness-events")
     for r in rows:
-        if r.get("source") == "reviewer":
+        if r.get("source") == "human":
+            r["outcome"] = outcomes.get(r.get("id")) or "open"
+        elif r.get("source") == "reviewer":
             given = outcomes.get(r.get("id")) or (outcomes.get(r.get("item")) if r.get("round") == last else None)
             r["outcome"] = given or ("fixed" if r.get("round", 0) < last else "open")
         elif r.get("outcome") == "open" and r.get("rule") != "harness/stop-block":
@@ -258,6 +307,15 @@ def main(argv):
         return cmd_ci(root, status, steps)
     if mode == "reviewer" and len(argv) > 2:
         return cmd_reviewer(root, argv[2])
+    if mode == "human":
+        def opt(name):
+            # 値を書き忘れて次のオプションを値に取らないよう、-- で始まる値は無いものとして扱う（形の違いで失敗にする）
+            if name not in argv[:-1]:
+                return None
+            value = argv[argv.index(name) + 1]
+            return "" if value.startswith("--") else value
+        return cmd_human(root, opt("--rule"), opt("--note"), opt("--file"),
+                         "yellow" if opt("--severity") is None else opt("--severity"))
     if mode == "pr-block":
         outcomes = {}
         if "--outcome" in argv:
