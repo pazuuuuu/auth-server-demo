@@ -61,6 +61,14 @@ final class AuthRules {
     private static final Pattern MGMT_PORT = Pattern.compile("^management\\.server\\.port\\s*=\\s*\\S+");
     private static final java.util.Set<String> MGMT_ALLOWED = java.util.Set.of("health", "prometheus");
     private static final String SLO_DOC = "docs/SLO.md §6.1";
+    private static final String CVE_DOC = "docs/harness.md §7.16・https://spring.io/security/cve-2026-47841";
+    static final String CVE_2026_47841 = "deps/cve-2026-47841";
+    // UV を必須にする書き方（定数・static import）。既定の PREFERRED は当たらない
+    private static final Pattern UV_REQUIRED = Pattern.compile(
+            "UserVerificationRequirement\\s*\\.\\s*REQUIRED\\b"
+                    + "|import\\s+static\\s+[\\w.]*UserVerificationRequirement\\s*\\.\\s*(REQUIRED|\\*)");
+    private static final Pattern SPRING_SESSION = Pattern.compile("<artifactId>\\s*spring-session[\\w-]*\\s*</artifactId>");
+    private static final Pattern VERSION = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)(?:\\.(\\d+))?");
 
     /** src/main/java の1ファイル。{@code layer} は com.example.authserver の直下のパッケージ名（ルート直下なら ""）。 */
     static void checkJava(Path file, List<String> lines, String layer, Violations v) {
@@ -209,6 +217,82 @@ final class AuthRules {
         }
         v.add(file, 0, null, "config/management-port", "management.server.port が無い＝actuator が利用者向けのポートに出る",
                 "management.server.port=${MANAGEMENT_PORT:8081} を書き、そのポートは外に出さない", SLO_DOC);
+    }
+
+    /**
+     * CVE-2026-47841（WebAuthn の UV の素通り）の対象の Spring Security か。対象は 6.4.0〜6.4.18・6.5.0〜6.5.11・7.0.0〜7.0.6・7.1.0
+     * （7.0.6.1・7.1.0.1 は直った版）。読めない版は対象とみなす（見張りを黙って外さない）。
+     */
+    static boolean affectedByCve202647841(String version) {
+        Matcher m = VERSION.matcher(version == null ? "" : version);
+        if (!m.find()) {
+            return true;
+        }
+        int major = Integer.parseInt(m.group(1));
+        int minor = Integer.parseInt(m.group(2));
+        int patch = Integer.parseInt(m.group(3));
+        boolean hotfix = m.group(4) != null;
+        if (major == 6 && minor == 4) {
+            return patch <= 18;
+        }
+        if (major == 6 && minor == 5) {
+            return patch <= 11;
+        }
+        if (major == 7 && minor == 0) {
+            return patch < 6 || (patch == 6 && !hotfix);
+        }
+        if (major == 7 && minor == 1) {
+            return patch == 0 && !hotfix;
+        }
+        return false;
+    }
+
+    /** CVE-2026-47841 の前提の1つ目：src/main/java で UV を必須にしている（対象の版のときだけ当てる）。 */
+    static void checkUserVerificationRequired(Path file, List<String> lines, String securityVersion, Violations v) {
+        if (!affectedByCve202647841(securityVersion)) {
+            return;
+        }
+        for (int i = 0; i < lines.size(); i++) {
+            String raw = lines.get(i);
+            String code = stripLineComment(raw);
+            String t = code.trim();
+            if (t.startsWith("*") || t.startsWith("/*")) {
+                continue;
+            }
+            if (UV_REQUIRED.matcher(code).find()) {
+                v.add(file, i + 1, raw, CVE_2026_47841, "Spring Security " + securityVersion + "（CVE-2026-47841 の対象）で UV を必須にしている",
+                        "先に Spring Security を 7.0.7 / 7.1.1 以上（Spring Boot 4）に上げる。分散セッションと組むと UV を素通りされる", CVE_DOC);
+            }
+        }
+    }
+
+    /** CVE-2026-47841 の前提のもう1つ：Spring Session（分散セッション）を入れている（対象の版のときだけ当てる）。当たったら true。 */
+    static boolean checkSpringSession(Path file, List<String> lines, String securityVersion, Violations v) {
+        if (!affectedByCve202647841(securityVersion)) {
+            return false;
+        }
+        boolean hit = false;
+        for (int i = 0; i < lines.size(); i++) {
+            String raw = lines.get(i);
+            if (SPRING_SESSION.matcher(raw).find()) {
+                v.add(file, i + 1, raw, CVE_2026_47841, "Spring Security " + securityVersion + "（CVE-2026-47841 の対象）で Spring Session を入れている",
+                        "先に Spring Security を 7.0.7 / 7.1.1 以上（Spring Boot 4）に上げる。UV を必須にすると素通りされる", CVE_DOC);
+                hit = true;
+            }
+        }
+        return hit;
+    }
+
+    /**
+     * CVE-2026-47841 の前提：pom.xml に書いていない（推移的な依存で入った）Spring Session がクラスパスにある。
+     * pom.xml で当たっていたら二重に数えない。
+     */
+    static void checkSpringSessionOnClasspath(Path pom, boolean declaredInPom, boolean onClasspath, String securityVersion, Violations v) {
+        if (declaredInPom || !onClasspath || !affectedByCve202647841(securityVersion)) {
+            return;
+        }
+        v.add(pom, 0, null, CVE_2026_47841, "Spring Security " + securityVersion + "（CVE-2026-47841 の対象）で Spring Session がクラスパスにある（推移的な依存）",
+                "先に Spring Security を 7.0.7 / 7.1.1 以上（Spring Boot 4）に上げるか、Spring Session を持ち込む依存を外す", CVE_DOC);
     }
 
     /** https か、http の loopback（host が 127.0.0.1 か [::1] に完全一致・userinfo 無し）だけ。前方一致では判定しない。 */

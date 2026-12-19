@@ -141,6 +141,76 @@ class CanaryRulesTest {
         }
     }
 
+    @ParameterizedTest
+    @MethodSource("CVEの対象の版")
+    void CVE_2026_47841の対象の版(String version, boolean affected) {
+        assertThat(AuthRules.affectedByCve202647841(version)).isEqualTo(affected);
+    }
+
+    static Stream<Arguments> CVEの対象の版() {
+        return Stream.of(
+                Arguments.of("6.4.1", true), Arguments.of("6.4.18", true), Arguments.of("6.4.19", false),
+                Arguments.of("6.5.11", true), Arguments.of("6.5.12", false),
+                Arguments.of("7.0.6", true), Arguments.of("7.0.6.1", false), Arguments.of("7.0.7", false),
+                Arguments.of("7.1.0", true), Arguments.of("7.1.0.1", false), Arguments.of("7.1.1", false),
+                Arguments.of("7.2.0", false), Arguments.of("", true), Arguments.of("unknown", true));
+    }
+
+    @ParameterizedTest
+    @MethodSource("UVを必須にする書き方")
+    void 対象の版でUVを必須にすると当たる(String line) {
+        Violations v = new Violations("canary", false);
+        AuthRules.checkUserVerificationRequired(JAVA_FILE, Arrays.asList(line), "6.5.11", v);
+        assertThat(v.ruleIds()).containsExactly("deps/cve-2026-47841");
+    }
+
+    static Stream<String> UVを必須にする書き方() {
+        return Stream.of(
+                ".userVerification(UserVerificationRequirement.REQUIRED)",
+                "UserVerificationRequirement uv = UserVerificationRequirement .REQUIRED;",
+                "import static org.springframework.security.web.webauthn.api.UserVerificationRequirement.REQUIRED;",
+                "import static org.springframework.security.web.webauthn.api.UserVerificationRequirement.*;");
+    }
+
+    @Test
+    void UVを必須にしない書き方と直った版とコメントには当たらない() {
+        Violations v = new Violations("canary", false);
+        AuthRules.checkUserVerificationRequired(JAVA_FILE, Arrays.asList(
+                ".userVerification(UserVerificationRequirement.PREFERRED)",
+                "// UserVerificationRequirement.REQUIRED にはしない",
+                " * UserVerificationRequirement.REQUIRED は CVE の前提"), "6.5.11", v);
+        AuthRules.checkUserVerificationRequired(JAVA_FILE, Arrays.asList(".userVerification(UserVerificationRequirement.REQUIRED)"), "7.0.7", v);
+        assertThat(v.ruleIds()).isEmpty();
+    }
+
+    @Test
+    void 対象の版でSpringSessionを入れると当たり直った版や別の依存には当たらない() {
+        Path pom = Paths.get("pom.xml");
+        Violations hit = new Violations("canary", false);
+        assertThat(AuthRules.checkSpringSession(pom, Arrays.asList("<artifactId>spring-session-data-redis</artifactId>"), "6.5.11", hit)).isTrue();
+        assertThat(AuthRules.checkSpringSession(pom, Arrays.asList("<artifactId> spring-session-jdbc </artifactId>"), "6.4.1", hit)).isTrue();
+        assertThat(hit.ruleIds()).containsExactly("deps/cve-2026-47841", "deps/cve-2026-47841");
+
+        Violations none = new Violations("canary", false);
+        assertThat(AuthRules.checkSpringSession(pom, Arrays.asList("<artifactId>spring-session-data-redis</artifactId>"), "7.1.1", none)).isFalse();
+        assertThat(AuthRules.checkSpringSession(pom, Arrays.asList("<artifactId>spring-boot-starter-security</artifactId>"), "6.5.11", none)).isFalse();
+        assertThat(none.ruleIds()).isEmpty();
+    }
+
+    @Test
+    void 推移的な依存でSpringSessionがクラスパスにあると対象の版でだけ当たり二重に数えない() {
+        Path pom = Paths.get("pom.xml");
+        Violations hit = new Violations("canary", false);
+        AuthRules.checkSpringSessionOnClasspath(pom, false, true, "6.5.11", hit);
+        assertThat(hit.ruleIds()).containsExactly("deps/cve-2026-47841");
+
+        Violations none = new Violations("canary", false);
+        AuthRules.checkSpringSessionOnClasspath(pom, false, true, "7.0.7", none);   // 直った版
+        AuthRules.checkSpringSessionOnClasspath(pom, true, true, "6.5.11", none);   // pom で当たった後
+        AuthRules.checkSpringSessionOnClasspath(pom, false, false, "6.5.11", none);  // クラスパスに無い
+        assertThat(none.ruleIds()).isEmpty();
+    }
+
     @Test
     void 既定の設定に管理用ポートが無ければ当たる() {
         Violations v = new Violations("canary", false);

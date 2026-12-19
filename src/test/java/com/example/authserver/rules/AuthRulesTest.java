@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.security.core.SpringSecurityCoreVersion;
 
 /**
  * 認証・認可の規約（docs/harness.md §3.1）を src/main に当てる。違反は file:line・ルールID・直し方・根拠つきで落ちる。
@@ -41,6 +42,29 @@ class AuthRulesTest {
         }
         AuthRules.checkManagementPort(RESOURCES.resolve("application.properties"), read(RESOURCES.resolve("application.properties")), v);
         v.assertNone();
+    }
+
+    @Test
+    void 既知の脆弱性の前提を作らない() throws IOException {
+        // CVE-2026-47841：対象の Spring Security で「UV を必須にする」か「分散セッションを入れる」と当たる（docs/harness.md §7.16）
+        Violations v = new Violations("AuthRulesTest");
+        String version = SpringSecurityCoreVersion.getVersion();
+        for (Path file : files(JAVA, ".java")) {
+            AuthRules.checkUserVerificationRequired(file, read(file), version, v);
+        }
+        Path pom = Paths.get("pom.xml");
+        boolean declared = AuthRules.checkSpringSession(pom, read(pom), version, v);
+        AuthRules.checkSpringSessionOnClasspath(pom, declared, onClasspath("org.springframework.session.Session"), version, v);
+        v.assertNone();
+    }
+
+    private static boolean onClasspath(String className) {
+        try {
+            Class.forName(className, false, AuthRulesTest.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
     }
 
     static String layerOf(Path file) {

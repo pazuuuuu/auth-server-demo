@@ -65,6 +65,9 @@ public class SecurityConfig {
         return http.build();
     }
 
+    /** RFC 9449 §5.1 のメタデータの名前。DPoP は使わないので出さない。 */
+    static final String DPOP_SIGNING_ALGS = "dpop_signing_alg_values_supported";
+
     @Bean
     @Order(1)
     public SecurityFilterChain authorizationServerSecurityFilterChain(HttpSecurity http)
@@ -75,12 +78,17 @@ public class SecurityConfig {
             .authorizationEndpoint((endpoint) -> endpoint
                 .authorizationResponseHandler(IssuerAuthorizationResponse.success())
                 .errorResponseHandler(IssuerAuthorizationResponse.failure()))
+            // DPoP は使わないので、メタデータにも出さない（docs/harness.md §7.16）
             .authorizationServerMetadataEndpoint((metadata) -> metadata
-                .authorizationServerMetadataCustomizer((m) -> m.claim("authorization_response_iss_parameter_supported", true)))
+                .authorizationServerMetadataCustomizer((m) -> m.claim("authorization_response_iss_parameter_supported", true)
+                    .claims((claims) -> claims.remove(DPOP_SIGNING_ALGS))))
             .oidc((oidc) -> oidc	// Enable OpenID Connect 1.0
                 .providerConfigurationEndpoint((provider) -> provider
-                    .providerConfigurationCustomizer((m) -> m.claim("authorization_response_iss_parameter_supported", true))));
+                    .providerConfigurationCustomizer((m) -> m.claim("authorization_response_iss_parameter_supported", true)
+                        .claims((claims) -> claims.remove(DPOP_SIGNING_ALGS)))));
         http
+            // DPoP の証明は認可サーバに渡す前に取り除き、トークンは Bearer で出す（docs/harness.md §7.5 の判断3・§7.16）
+            .addFilterBefore(new IgnoreDPoPFilter(), org.springframework.security.web.session.DisableEncodeUrlFilter.class)
             // ブラウザだけで動くテスト用 RP（SPA）が呼ぶ窓口にだけ CORS を許す（BrowserClientCors・docs/test-rp.md §5）
             .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))
             // Redirect to the login page when not authenticated from the
