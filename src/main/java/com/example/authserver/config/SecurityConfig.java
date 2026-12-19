@@ -10,6 +10,7 @@ import org.springframework.security.authentication.DefaultAuthenticationEventPub
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
 import org.springframework.boot.actuate.health.HealthEndpoint;
@@ -100,7 +101,8 @@ public class SecurityConfig {
     @Bean
     @Order(2)
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http, ObjectProvider<Clock> clock,
-            ApplicationEventPublisher events, UserRepository users, PasswordEncoder passwordEncoder) throws Exception {
+            ApplicationEventPublisher events, UserRepository users, PasswordEncoder passwordEncoder,
+            WebAuthnRelyingPartyOperations relyingPartyOperations, UserDetailsService userDetailsService) throws Exception {
         http
             // フォームのログインは利用者名で探す（ログインした後の名前は内部 ID＝docs/harness.md §7.14）。
             // 親の認証マネージャー（ID で探す UserDetailsService の Bean）には流さない：利用者名の欄に ID を入れてもログインさせない
@@ -135,7 +137,8 @@ public class SecurityConfig {
             .addFilterAfter(new ReauthenticationRequiredFilter(clock.getIfAvailable(Clock::systemUTC)), CsrfFilter.class);
 
         SecurityFilterChain chain = http.build();
-        sameSessionHandlingAsPasswordLogin(chain, http.getSharedObject(SessionAuthenticationStrategy.class), events);
+        sameSessionHandlingAsPasswordLogin(chain, http.getSharedObject(SessionAuthenticationStrategy.class), events,
+                new ProviderManager(new PasskeyLoginAuthenticationProvider(relyingPartyOperations, userDetailsService)));
         return chain;
     }
 
@@ -152,10 +155,11 @@ public class SecurityConfig {
     /**
      * パスキーのログインも、パスワードのログインと同じセッションの扱いにする（docs/harness.md §7.13）：
      * フォームのログインと同じ SessionAuthenticationStrategy（セッション ID の付け替え・CSRF トークンの作り直し）と、
-     * ログイン成功のイベントの出し先（直近のログインの記録）を、組み上がったチェーンのパスキーのログインのフィルタに渡す。
+     * ログイン成功のイベントの出し先（直近のログインの記録）と、利用者の状態も確かめる認証マネージャー（無効な利用者を通さない）を、
+     * 組み上がったチェーンのパスキーのログインのフィルタに渡す。
      */
     static void sameSessionHandlingAsPasswordLogin(SecurityFilterChain chain, SessionAuthenticationStrategy sessionStrategy,
-            ApplicationEventPublisher events) {
+            ApplicationEventPublisher events, AuthenticationManager passkeyLogin) {
         if (sessionStrategy == null) {
             throw new IllegalStateException("SessionAuthenticationStrategy is not configured");
         }
@@ -166,6 +170,8 @@ public class SecurityConfig {
         }
         filters.get(0).setSessionAuthenticationStrategy(sessionStrategy);
         filters.get(0).setApplicationEventPublisher(events);
+        // パスキーの検証の後に、利用者の状態（無効など）も確かめる（docs/harness.md §7.15）
+        filters.get(0).setAuthenticationManager(passkeyLogin);
     }
 
     /**
