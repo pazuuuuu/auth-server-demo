@@ -400,6 +400,8 @@ class PasskeyVerificationTest {
         assertThat(register(Response.registration())).isTrue();
         String otherId = users.save(new User("pk-other-" + UUID.randomUUID(), encoder.encode(UUID.randomUUID().toString()), true)).getUserId();
         registrationOptionsFor(otherId, new MockHttpSession());   // 他人にもパスキーの利用者（user_entities）がある状態にする
+        // 前提：他人の行がある（無ければ「利用者が無いので断る」に落ち、持ち主と比べる確かめを通らない）
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM user_entities WHERE name = ?", Integer.class, otherId)).isEqualTo(1);
 
         MockHttpServletResponse others = deleteCredential(credentialId(), user(otherId), true);
         MockHttpServletResponse missing = deleteCredential(new Bytes(new SoftwareAuthenticator().credentialId()).toBase64UrlString(), user(otherId), true);
@@ -409,6 +411,8 @@ class PasskeyVerificationTest {
         // 他人のパスキーがあるかどうかが、応答で分からない
         assertThat(missing.getStatus()).isEqualTo(others.getStatus());
         assertThat(missing.getContentAsString()).isEqualTo(others.getContentAsString());
+        assertThat(missing.getContentType()).isEqualTo(others.getContentType());
+        assertThat(missing.getHeaderNames()).containsExactlyInAnyOrderElementsOf(others.getHeaderNames());
     }
 
     @Test
