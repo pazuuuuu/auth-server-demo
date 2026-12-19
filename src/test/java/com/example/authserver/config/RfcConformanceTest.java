@@ -44,6 +44,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -157,6 +158,58 @@ class RfcConformanceTest {
         assertThat(result.getResponse().getStatus()).isEqualTo(200);
         assertThat(body(result).path("token_type").asText()).isEqualToIgnoringCase("Bearer");
         assertThat(decoder().decode(body(result).path("access_token").asText()).getClaims()).doesNotContainKey("cnf");
+    }
+
+    @Test
+    void メタデータの項目は決めたものだけを出す() throws Exception {
+        // ライブラリを上げて項目が黙って増える・減るのに気づく（SAS 1.5 で DPoP が増えた。docs/harness.md §7.16）。
+        // 意図して変えるときは、このリストと docs/rfc-conformance.md の行を一緒に直す
+        Set<String> common = Set.of("issuer", "authorization_endpoint", "authorization_response_iss_parameter_supported",
+                "code_challenge_methods_supported", "device_authorization_endpoint", "grant_types_supported",
+                "introspection_endpoint", "introspection_endpoint_auth_methods_supported", "jwks_uri", "response_types_supported",
+                "revocation_endpoint", "revocation_endpoint_auth_methods_supported",
+                "tls_client_certificate_bound_access_tokens", "token_endpoint", "token_endpoint_auth_methods_supported");
+        Set<String> oidcOnly = Set.of("end_session_endpoint", "id_token_signing_alg_values_supported", "scopes_supported",
+                "subject_types_supported", "userinfo_endpoint");
+        Set<String> oidc = new java.util.HashSet<>(common);
+        oidc.addAll(oidcOnly);
+
+        assertThat(fieldNames(body(mvc.perform(get("/.well-known/oauth-authorization-server")).andReturn())))
+                .containsExactlyInAnyOrderElementsOf(common);
+        assertThat(fieldNames(body(mvc.perform(get("/.well-known/openid-configuration")).andReturn())))
+                .containsExactlyInAnyOrderElementsOf(oidc);
+    }
+
+    private static List<String> fieldNames(JsonNode node) {
+        List<String> names = new java.util.ArrayList<>();
+        node.fieldNames().forEachRemaining(names::add);
+        return names;
+    }
+
+    @Test
+    void PARの窓口は開かずrequest_uriを出さない() throws Exception {
+        // RFC 9126 §2：開いていれば、クライアントを認証した正しい要求に 201 と request_uri を返す
+        String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                MessageDigest.getInstance("SHA-256").digest(VERIFIER.getBytes(StandardCharsets.US_ASCII)));
+        MvcResult result = mvc.perform(post("/oauth2/par").with(httpBasic(CLIENT_ID, SECRET))
+                .param("response_type", "code").param("client_id", CLIENT_ID).param("redirect_uri", REDIRECT)
+                .param("scope", "openid").param("code_challenge", challenge).param("code_challenge_method", "S256")).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isNotEqualTo(201);
+        assertThat(result.getResponse().getContentAsString()).doesNotContain("request_uri");
+    }
+
+    @Test
+    void userinfoはDPoPの方式では答えない() throws Exception {
+        // 出すトークンは Bearer（cnf なし）。DPoP の方式で来たら断り、DPoP を求める応答もしない
+        String accessToken = body(mvc.perform(tokenRequest(code(null)).with(httpBasic(CLIENT_ID, SECRET))).andReturn())
+                .path("access_token").asText();
+
+        MvcResult result = mvc.perform(get("/userinfo").accept(MediaType.APPLICATION_JSON)
+                .header("Authorization", "DPoP " + accessToken).header("DPoP", "not-a-dpop-proof")).andReturn();
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
+        assertThat(result.getResponse().getHeader("WWW-Authenticate")).startsWith("Bearer").doesNotContainIgnoringCase("dpop");
     }
 
     @Test
