@@ -283,6 +283,18 @@ final class AuthRules {
         return hit;
     }
 
+    /**
+     * CVE-2026-47841 の前提：pom.xml に書いていない（推移的な依存で入った）Spring Session がクラスパスにある。
+     * pom.xml で当たっていたら二重に数えない。
+     */
+    static void checkSpringSessionOnClasspath(Path pom, boolean declaredInPom, boolean onClasspath, String securityVersion, Violations v) {
+        if (declaredInPom || !onClasspath || !affectedByCve202647841(securityVersion)) {
+            return;
+        }
+        v.add(pom, 0, null, CVE_2026_47841, "Spring Security " + securityVersion + "（CVE-2026-47841 の対象）で Spring Session がクラスパスにある（推移的な依存）",
+                "先に Spring Security を 7.0.7 / 7.1.1 以上（Spring Boot 4）に上げるか、Spring Session を持ち込む依存を外す", CVE_DOC);
+    }
+
     /** https か、http の loopback（host が 127.0.0.1 か [::1] に完全一致・userinfo 無し）だけ。前方一致では判定しない。 */
     static boolean allowedRedirect(String uri) {
         if (uri.contains("*")) {

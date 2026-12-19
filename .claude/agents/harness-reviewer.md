@@ -18,7 +18,7 @@ model: opus
 
 ## 見ないもの（計算系センサーの担当）
 
-`{noop}`・秘密情報の直書き・`System.out`・ログ呼び出しに渡す token/password/secret/link 等の識別子・`requireProofKey(true)`・`reuseRefreshTokens(false)`・redirect_uri の https／loopback・implicit／password grant・CSRF の無効化と除外・既定プロパティの `ddl-auto`／`show-sql`／DEBUG・`data`/`service` から上の層への import（docs/harness.md §3.1）
+`{noop}`・秘密情報の直書き・`System.out`・ログ呼び出しに渡す token/password/secret/link 等の識別子・`requireProofKey(true)`・`reuseRefreshTokens(false)`・redirect_uri の https／loopback・implicit／password grant・CSRF の無効化と除外・既定プロパティの `ddl-auto`／`show-sql`／DEBUG・`data`/`service` から上の層への import・CVE-2026-47841 の前提（対象の版で UV を必須にする・Spring Session を入れる＝`deps/cve-2026-47841`）（docs/harness.md §3.1）
 
 ## 観点（根拠は docs/harness.md §3.2・CLAUDE.md）
 

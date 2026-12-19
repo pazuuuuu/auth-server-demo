@@ -54,10 +54,7 @@ class AuthRulesTest {
         }
         Path pom = Paths.get("pom.xml");
         boolean declared = AuthRules.checkSpringSession(pom, read(pom), version, v);
-        if (!declared && AuthRules.affectedByCve202647841(version) && onClasspath("org.springframework.session.Session")) {
-            v.add(pom, 0, null, AuthRules.CVE_2026_47841, "Spring Security " + version + "（CVE-2026-47841 の対象）で Spring Session がクラスパスにある（推移的な依存）",
-                    "先に Spring Security を 7.0.7 / 7.1.1 以上（Spring Boot 4）に上げるか、Spring Session を外す", "docs/harness.md §7.16");
-        }
+        AuthRules.checkSpringSessionOnClasspath(pom, declared, onClasspath("org.springframework.session.Session"), version, v);
         v.assertNone();
     }
 

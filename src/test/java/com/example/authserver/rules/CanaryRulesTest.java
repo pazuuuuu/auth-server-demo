@@ -198,6 +198,20 @@ class CanaryRulesTest {
     }
 
     @Test
+    void 推移的な依存でSpringSessionがクラスパスにあると対象の版でだけ当たり二重に数えない() {
+        Path pom = Paths.get("pom.xml");
+        Violations hit = new Violations("canary", false);
+        AuthRules.checkSpringSessionOnClasspath(pom, false, true, "6.5.11", hit);
+        assertThat(hit.ruleIds()).containsExactly("deps/cve-2026-47841");
+
+        Violations none = new Violations("canary", false);
+        AuthRules.checkSpringSessionOnClasspath(pom, false, true, "7.0.7", none);   // 直った版
+        AuthRules.checkSpringSessionOnClasspath(pom, true, true, "6.5.11", none);   // pom で当たった後
+        AuthRules.checkSpringSessionOnClasspath(pom, false, false, "6.5.11", none);  // クラスパスに無い
+        assertThat(none.ruleIds()).isEmpty();
+    }
+
+    @Test
     void 既定の設定に管理用ポートが無ければ当たる() {
         Violations v = new Violations("canary", false);
         AuthRules.checkManagementPort(Paths.get("src/main/resources/application.properties"),

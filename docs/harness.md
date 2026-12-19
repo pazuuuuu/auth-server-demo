@@ -469,12 +469,14 @@ CVE-2026-47841（[Spring のアドバイザリ](https://spring.io/security/cve-2
   | C | 何もしない（6.4.1 のまま） | 6.4.2 以降の直しが入らず、CVE の前提も見張られない |
 
 - 規約 `deps/cve-2026-47841`（§3.1）：対象の版のあいだ、UV を必須にする書き方（`src/main/java`）と Spring Session（`pom.xml`・クラスパス）を落とす。版は実行時の `SpringSecurityCoreVersion` で見る。直った版に上げたら当たらなくなるので、そのときこの規約を外すかどうか決める
-- カナリア（`CanaryRulesTest`）：対象の版の境目（6.4.18／6.4.19・6.5.11／6.5.12・7.0.6／7.0.6.1／7.0.7・7.1.0／7.1.0.1／7.1.1、読めない版は対象とみなす）、UV を必須にする書き方（定数・static import・`*`）、当たらない書き方（`PREFERRED`・コメント・直った版）、Spring Session の当たる・当たらない
-- わざと破って確かめた（`AuthRulesTest` が落ちる）：`UserVerificationRequirement.REQUIRED` を static import する／`pom.xml` に `spring-session-core` を足す。どちらも surefire の報告で `AuthRulesTest` が走って落ちたことを見た（§7.3）
+- カナリア（`CanaryRulesTest`）：推移的な依存（クラスパス）の分岐（対象の版でだけ当たる・pom で当たったら二重に数えない）、対象の版の境目（6.4.18／6.4.19・6.5.11／6.5.12・7.0.6／7.0.6.1／7.0.7・7.1.0／7.1.0.1／7.1.1、読めない版は対象とみなす）、UV を必須にする書き方（定数・static import・`*`）、当たらない書き方（`PREFERRED`・コメント・直った版）、Spring Session の当たる・当たらない
+- わざと破って確かめた（`AuthRulesTest` が落ちる）：`UserVerificationRequirement.REQUIRED` を static import する／`pom.xml` に `spring-session-core` を足す。どちらも surefire の報告で `AuthRulesTest` が走って落ちたことを見た（§7.3）。推移的な依存の分岐は、pom で当たった後も数える形に変えると `CanaryRulesTest` が落ちる
 - 6.5.11 でも、§7.13 の「パスキーのログインに、フォームのログインと同じセッションの扱いとイベントの出し先を渡す」は要る（外すと `PasskeyVerificationTest` のセッション ID の付け替えと、ログイン直後の登録のテストが落ちる）
 - 残り：
   - Spring Boot 4（Spring Security 7.0.7 / 7.1.1 以上）へ移る。動く単位に分ける（例：Jackson 3・Actuator のパッケージ → パスキー）
-  - クラスパスで Spring Session を見る分岐（推移的な依存）は、それを持ち込む依存が無いのでわざと破って確かめていない
+  - 見ていない経路：パスキーのオプションの保存先を自作する（`PublicKeyCredentialRequestOptionsRepository` 等）・Spring Session 以外の方法でセッションを共有する。今はどちらも使っていない
+  - Spring Security 6.5 の JDBC 版のパスキーの保存（`JdbcUserCredentialRepository` 等）と Jackson の mixin に置き換えて、自作（`data/Jdbc*Repository`・`WebAuthnJacksonModule`）を減らすかを決める（`docs/SLO.md` の予定の続き）。それまでコードの「6.4 には無い」のコメントは残す
+  - 手元のテスト用 RP（`test-rp/`）は Spring Boot 3.4.0 のまま（規約の外で、パスキーも使わないので CVE の前提に当たらない）
   - 登録の検証に失敗すると 500 になる（§7.11 の残り）が 6.5.11 で変わったかは、まだ確かめていない
 
 ### 7.12 チャットでの利用者の指摘を記録する口（v0.18・2026-12-19）
