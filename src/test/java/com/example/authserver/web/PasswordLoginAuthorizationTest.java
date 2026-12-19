@@ -65,7 +65,7 @@ class PasswordLoginAuthorizationTest {
     void パスワードでログインした利用者は同意してトークンを受け取れ保存に資格情報を残さない() throws Exception {
         String username = "frank-" + UUID.randomUUID();
         String hash = encoder.encode(PASSWORD);
-        users.save(new User(username, hash, true));
+        String userId = users.save(new User(username, hash, true)).getUserId();
 
         MockHttpSession session = (MockHttpSession) mvc.perform(formLogin().user(username).password(PASSWORD))
                 .andReturn().getRequest().getSession();
@@ -94,11 +94,12 @@ class PasswordLoginAuthorizationTest {
                         .param("grant_type", "authorization_code").param("code", params.getFirst("code"))
                         .param("redirect_uri", REDIRECT).param("code_verifier", VERIFIER))
                 .andReturn().getResponse().getContentAsString());
-        assertThat(jwtDecoder.decode(tokens.path("id_token").asText()).getSubject()).isEqualTo(username);
+        // sub は変わらない内部 ID（利用者名ではない。docs/harness.md §7.14）
+        assertThat(jwtDecoder.decode(tokens.path("id_token").asText()).getSubject()).isEqualTo(userId).isNotEqualTo(username);
 
         // 認可の保存（oauth2_authorization の attributes）に、パスワードのハッシュを残さない
         String attributes = jdbc.queryForObject(
-                "select attributes from oauth2_authorization where principal_name = ?", String.class, username);
-        assertThat(attributes).contains(username).doesNotContain(hash);
+                "select attributes from oauth2_authorization where principal_name = ?", String.class, userId);
+        assertThat(attributes).contains(userId).doesNotContain(hash);
     }
 }

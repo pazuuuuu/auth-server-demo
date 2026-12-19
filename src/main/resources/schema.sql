@@ -1,10 +1,16 @@
 -- 利用者（com.example.authserver.data.User）。以前は Hibernate の ddl-auto=update で作っていた
+-- id は変わらない内部 ID（ランダムな UUID）。sub・認可の principal_name・パスキーの user_entities.name はこれを指す（docs/harness.md §7.14・Q4）。
+-- 利用者名（username）はログインに使う名前で、変えられる
 CREATE TABLE IF NOT EXISTS users (
     username varchar(255) NOT NULL,
+    id varchar(36) NOT NULL,
     password varchar(255),
     enabled boolean NOT NULL,
     PRIMARY KEY (username)
 );
+-- id の無い表（v0.19 まで）には列を足す。値を入れて NOT NULL にするのは InternalUserIdMigration
+ALTER TABLE users ADD COLUMN IF NOT EXISTS id varchar(36);
+CREATE UNIQUE INDEX IF NOT EXISTS users_id ON users (id);
 
 CREATE TABLE IF NOT EXISTS oauth2_registered_client (
     id varchar(100) NOT NULL,

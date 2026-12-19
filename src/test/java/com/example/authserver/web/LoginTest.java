@@ -48,8 +48,9 @@ class LoginTest {
 
     @Test
     void 正しい資格情報なら認証する() throws Exception {
+        // ログインした後の名前は内部 ID（docs/harness.md §7.14）
         mvc.perform(formLogin().user("dave").password(PASSWORD))
-                .andExpect(authenticated().withUsername("dave"));
+                .andExpect(authenticated().withUsername(users.findById("dave").orElseThrow().getUserId()));
     }
 
     @Test

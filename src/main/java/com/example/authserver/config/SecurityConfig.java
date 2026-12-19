@@ -2,6 +2,14 @@ package com.example.authserver.config;
 
 import com.example.authserver.data.JdbcPublicKeyCredentialUserEntityRepository;
 import com.example.authserver.data.JdbcUserCredentialRepository;
+import com.example.authserver.data.LoginNameUserDetailsService;
+import com.example.authserver.data.User;
+import com.example.authserver.data.UserRepository;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.DefaultAuthenticationEventPublisher;
+import org.springframework.security.authentication.ProviderManager;
+import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
 import org.springframework.boot.actuate.health.HealthEndpoint;
@@ -92,8 +100,11 @@ public class SecurityConfig {
     @Bean
     @Order(2)
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http, ObjectProvider<Clock> clock,
-            ApplicationEventPublisher events) throws Exception {
+            ApplicationEventPublisher events, UserRepository users, PasswordEncoder passwordEncoder) throws Exception {
         http
+            // フォームのログインは利用者名で探す（ログインした後の名前は内部 ID＝docs/harness.md §7.14）。
+            // 親の認証マネージャー（ID で探す UserDetailsService の Bean）には流さない：利用者名の欄に ID を入れてもログインさせない
+            .authenticationManager(passwordLoginManager(users, passwordEncoder, events))
             // 上のチェーンはトークンの窓口を POST、userinfo を GET・POST だけ受けるので、ブラウザの事前確認（OPTIONS）はこちらに来る。
             // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）
             .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))
@@ -126,6 +137,16 @@ public class SecurityConfig {
         SecurityFilterChain chain = http.build();
         sameSessionHandlingAsPasswordLogin(chain, http.getSharedObject(SessionAuthenticationStrategy.class), events);
         return chain;
+    }
+
+    static AuthenticationManager passwordLoginManager(UserRepository users, PasswordEncoder passwordEncoder,
+            ApplicationEventPublisher events) {
+        DaoAuthenticationProvider provider = new DaoAuthenticationProvider();
+        provider.setUserDetailsService(new LoginNameUserDetailsService(users));
+        provider.setPasswordEncoder(passwordEncoder);
+        ProviderManager manager = new ProviderManager(provider);
+        manager.setAuthenticationEventPublisher(new DefaultAuthenticationEventPublisher(events));
+        return manager;
     }
 
     /**
@@ -164,14 +185,16 @@ public class SecurityConfig {
     @Bean
     public WebAuthnRelyingPartyOperations webAuthnRelyingPartyOperations(PublicKeyCredentialUserEntityRepository userEntities,
             UserCredentialRepository userCredentials, AuthorizationServerSettings authorizationServerSettings,
-            ObjectProvider<Clock> clock) {
+            ObjectProvider<Clock> clock, UserRepository users) {
         WebAuthnRelyingParty relyingParty = WebAuthnRelyingParty.fromIssuer(authorizationServerSettings.getIssuer());
         if (relyingParty.idIsIpAddress()) {
             // issuer としては正しいので起動は止めない。パスキーだけが使えない
             log.warn("Passkeys will not work: the issuer host is an IP address, which browsers reject as a WebAuthn RP ID. Use a domain name such as localhost");
         }
         return PasskeyRelyingPartyOperations.create(userEntities, userCredentials, relyingParty,
-                SecurityConstants.RP_NAME, clock.getIfAvailable(Clock::systemUTC));
+                SecurityConstants.RP_NAME, clock.getIfAvailable(Clock::systemUTC),
+                // 端末のパスキーの一覧に出す名前は利用者名（保存する user_entities.name は内部 ID のまま＝§7.14 D4）
+                (userId) -> users.findByUserId(userId).map(User::getUsername).orElse(userId));
     }
 
     /** 登録済みのパスキーは DB に置く（再起動・複数台でも消えない。docs/SLO.md §7）。 */

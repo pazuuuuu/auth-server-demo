@@ -6,6 +6,7 @@ import org.springframework.security.web.webauthn.api.CredentialRecord;
 import org.springframework.security.web.webauthn.api.PublicKeyCredentialCreationOptions;
 import org.springframework.security.web.webauthn.api.PublicKeyCredentialRequestOptions;
 import org.springframework.security.web.webauthn.api.PublicKeyCredentialRpEntity;
+import org.springframework.security.web.webauthn.api.ImmutablePublicKeyCredentialUserEntity;
 import org.springframework.security.web.webauthn.api.PublicKeyCredentialUserEntity;
 import org.springframework.security.web.webauthn.management.PublicKeyCredentialCreationOptionsRequest;
 import org.springframework.security.web.webauthn.management.PublicKeyCredentialRequestOptionsRequest;
@@ -22,6 +23,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
  * パスキー（WebAuthn）の検証を、Spring Security 6.4 の既定（{@link Webauthn4JRelyingPartyOperations}）より強くする（docs/harness.md §7.11）。
@@ -45,14 +47,24 @@ public final class PasskeyRelyingPartyOperations implements WebAuthnRelyingParty
 
     private final WebAuthnRelyingPartyOperations delegate;
     private final Clock clock;
+    private final UnaryOperator<String> displayNameOf;
 
     PasskeyRelyingPartyOperations(WebAuthnRelyingPartyOperations delegate, Clock clock) {
-        this.delegate = delegate;
-        this.clock = clock;
+        this(delegate, clock, UnaryOperator.identity());
     }
 
+    PasskeyRelyingPartyOperations(WebAuthnRelyingPartyOperations delegate, Clock clock, UnaryOperator<String> displayNameOf) {
+        this.delegate = delegate;
+        this.clock = clock;
+        this.displayNameOf = displayNameOf;
+    }
+
+    /**
+     * @param displayNameOf 利用者の名前（内部 ID）から、端末のパスキーの一覧に出す名前（利用者名）を返す
+     */
     public static PasskeyRelyingPartyOperations create(PublicKeyCredentialUserEntityRepository userEntities,
-            UserCredentialRepository userCredentials, WebAuthnRelyingParty relyingParty, String rpName, Clock clock) {
+            UserCredentialRepository userCredentials, WebAuthnRelyingParty relyingParty, String rpName, Clock clock,
+            UnaryOperator<String> displayNameOf) {
         Webauthn4JRelyingPartyOperations operations = new Webauthn4JRelyingPartyOperations(userEntities, userCredentials,
                 PublicKeyCredentialRpEntity.builder().id(relyingParty.id()).name(rpName).build(),
                 Set.of(relyingParty.origin()));
@@ -63,13 +75,33 @@ public final class PasskeyRelyingPartyOperations implements WebAuthnRelyingParty
         operations.setCustomizeRequestOptions((options) -> options
                 .challenge(newChallenge(clock))
                 .timeout(CHALLENGE_LIFETIME));
-        return new PasskeyRelyingPartyOperations(operations, clock);
+        return new PasskeyRelyingPartyOperations(operations, clock, displayNameOf);
     }
 
     @Override
     public PublicKeyCredentialCreationOptions createPublicKeyCredentialCreationOptions(
             PublicKeyCredentialCreationOptionsRequest request) {
-        return delegate.createPublicKeyCredentialCreationOptions(request);
+        return withDisplayName(delegate.createPublicKeyCredentialCreationOptions(request));
+    }
+
+    /**
+     * ブラウザに渡す user の name・displayName だけを利用者名にする（docs/harness.md §7.14 D4）。user.id（user handle）と、
+     * 保存した user_entities（name＝内部 ID）は変えない。登録の検証がオプションから使うのは user.id だけ。
+     */
+    private PublicKeyCredentialCreationOptions withDisplayName(PublicKeyCredentialCreationOptions options) {
+        PublicKeyCredentialUserEntity user = options.getUser();
+        String shown = displayNameOf.apply(user.getName());
+        return PublicKeyCredentialCreationOptions.builder()
+                .rp(options.getRp())
+                .user(ImmutablePublicKeyCredentialUserEntity.builder().id(user.getId()).name(shown).displayName(shown).build())
+                .challenge(options.getChallenge())
+                .pubKeyCredParams(options.getPubKeyCredParams())
+                .timeout(options.getTimeout())
+                .excludeCredentials(options.getExcludeCredentials())
+                .authenticatorSelection(options.getAuthenticatorSelection())
+                .attestation(options.getAttestation())
+                .extensions(options.getExtensions())
+                .build();
     }
 
     @Override
