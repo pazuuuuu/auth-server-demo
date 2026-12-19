@@ -15,6 +15,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
@@ -359,6 +360,11 @@ class PasskeyVerificationTest {
         User user = users.findById(username).orElseThrow();
         user.setEnabled(false);
         users.save(user);
+        long before = stored().getSignatureCount();
+        MockHttpSession brokenSession = new MockHttpSession();
+        String brokenChallenge = authenticationOptions(brokenSession).path("challenge").asText();
+        MockHttpServletResponse broken = postLogin(brokenSession, authenticator.assertion(brokenChallenge, userHandle(),
+                Response.assertion().withBrokenSignature())).getResponse();
 
         MockHttpSession session = new MockHttpSession();
         String challenge = authenticationOptions(session).path("challenge").asText();
@@ -366,6 +372,14 @@ class PasskeyVerificationTest {
 
         assertThat(result.getResponse().getStatus()).isEqualTo(401);
         assertThat(session.getAttribute(SECURITY_CONTEXT)).isNull();
+        // 応答は壊れた署名のときと同じで、無効かどうかが分からない
+        MockHttpServletResponse disabled = result.getResponse();
+        assertThat(disabled.getContentAsString()).isEqualTo(broken.getContentAsString());
+        assertThat(disabled.getContentType()).isEqualTo(broken.getContentType());
+        assertThat(disabled.getHeaderNames()).containsExactlyInAnyOrderElementsOf(broken.getHeaderNames());
+        assertThat(disabled.getHeader("WWW-Authenticate")).isEqualTo(broken.getHeader("WWW-Authenticate"));
+        // 検証は済んでいるので署名カウンタは進む（同じ応答をもう一度受け付けない）
+        assertThat(stored().getSignatureCount()).isGreaterThan(before);
     }
 
     // --- 内部 ID（docs/harness.md §7.14・Q4） ---
