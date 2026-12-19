@@ -29,7 +29,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 
 ## ハーネス（ガイドとセンサー）
 
-全体像・判断の理由は `docs/harness.md`（v0.22＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA・パスキーの検証の異常系テストと `amr`・チャットでの指摘の口 `human`・パスキーを登録する前の再認証・パスキーのログインのセッションの扱い・変わらない内部 ID と `sub`・パスキーのログインでも無効な利用者を通さない・Boot 3.5.16 と CVE-2026-47841 の見張りと DPoP を使わないこと（§7.16 の DPoP も案A）。Q1〜Q3 とも案A・§7.14 の D1〜D4 とも案A）。
+全体像・判断の理由は `docs/harness.md`（v0.23＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA・パスキーの検証の異常系テストと `amr`・チャットでの指摘の口 `human`・パスキーを登録する前の再認証・パスキーのログインのセッションの扱い・変わらない内部 ID と `sub`・パスキーのログインでも無効な利用者を通さない・Boot 3.5.16 と CVE-2026-47841 の見張りと DPoP を使わないこと（§7.16 の DPoP も案A）・パスキーを消せるのは本人だけ（§7.17 も案A）。Q1〜Q3 とも案A・§7.14 の D1〜D4 とも案A）。
 
 | | 計算系（決定的・速い） | 推論系（LLM の判断） |
 |---|---|---|
@@ -51,6 +51,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 - **ログ**：`System.out` を使わずロガーを使う。トークン・パスワード・再設定リンクをログに出さない
 - **OAuth 2.x / OIDC**：PKCE を必須にする（機密クライアントも）。リフレッシュトークンは使い回さない（使い回しを見つけたら authorization を丸ごと失効させる。`docs/harness.md` §7.6）。`redirect_uri` は https か loopback だけ。`implicit`・`password` の grant は使わない（RFC 9700）。ログイン・同意の画面の `X-Frame-Options` を外さない（RFC 6749 §10.13）。**認可・トークン・ディスカバリ・ID トークン・パスキーの検証の振る舞いを変えたら `docs/rfc-conformance.md` の行も直す**（行が指すテストを改名・削除すると `RfcConformanceRulesTest` が落ちる）
 - **パスキー**：challenge の期限（5分）と1回限りを外さない・attestation は求めない・UV は必須にしない・登録の前に直近5分の本人確認（ログインかパスワードの入れ直し）を求める（決めた仕様。変えるなら判断を仰ぐ）（`PasskeyRelyingPartyOperations`・`ReauthenticationRequiredFilter`。`docs/harness.md` §7.11・§7.13）。パスキーのログインもパスワードのログインと同じセッションの扱い（ID の付け替え）を外さない。`sub`・認可と同意の `principal_name`・`user_entities.name` は変わらない内部 ID（`users.id`。利用者名ではない）。ログインは利用者名で、利用者名の欄に ID を入れてもログインさせない（`docs/harness.md` §7.14）。無効にした利用者は、どのログインの方法（パスワード・パスキー・入れ直し）でも通さない。ログインの方法を足したら、そのテストも足す。止めるのは新しいログインだけで、無効にする前のセッション・トークンはまだ失効させない（§7.15 の残り）。ID トークンの claim を足したら、パスキーの経路でも読み戻しを確かめる（`List.of` 等は認可の保存で読めない）
+- **パスキーを消す**：消せるのは本人だけ。Spring の `CredentialRecordOwnerAuthorizationManager`（`http.webAuthn()` が組み込む）に任せ、`PasskeyVerificationTest` の4件（本人・他人・未ログイン・CSRF なし）で固定している。消す窓口の設定を変えたり自前の認可を差し込んだりするときも、この4件を通す（`docs/harness.md` §7.17）
 - **DPoP**：使わない（Bearer のまま）。Spring Authorization Server 1.5 は既定で受け付けるので、`IgnoreDPoPFilter` で証明を取り除き、メタデータからも外している。受け入れるなら新しい判断として決める（`docs/harness.md` §7.16）。メタデータの項目は `RfcConformanceTest#メタデータの項目は決めたものだけを出す` で固定している。依存を上げて落ちたら、増えた機能を受け入れるか閉じるかを決めてから、リストと対応表を直す
 - **依存の既知の脆弱性**：Spring Security が CVE-2026-47841 の対象の版のあいだは、UV を必須にしない・Spring Session（分散セッション）を入れない。規約 `deps/cve-2026-47841` が落とす。入れたくなったら先に Spring Boot 4（Spring Security 7.0.7 / 7.1.1 以上）へ上げる（`docs/harness.md` §7.16）
 - **CSRF**：無効にしない。除外が要るときは理由をコードに書く

@@ -20,6 +20,8 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.webauthn.api.Bytes;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.security.web.webauthn.api.CredentialRecord;
 import org.springframework.security.web.webauthn.management.UserCredentialRepository;
 import org.springframework.test.web.servlet.MockMvc;
@@ -39,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 
 /**
  * パスキー（WebAuthn Level 3 §7.1 登録・§7.2 認証）の検証。正しい応答は通り、1か所でも違う応答は
@@ -382,6 +385,67 @@ class PasskeyVerificationTest {
         assertThat(stored().getSignatureCount()).isGreaterThan(before);
     }
 
+    // --- パスキーを消す（DELETE /webauthn/register/{id}。docs/harness.md §7.17） ---
+
+    @Test
+    void 本人は自分のパスキーを消せる() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+
+        assertThat(deleteCredential(credentialId(), user(userId), true).getStatus()).isEqualTo(204);
+        assertThat(stored()).isNull();
+    }
+
+    @Test
+    void 他人のパスキーは消せず無いIDと同じ403で答える() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+        String otherId = users.save(new User("pk-other-" + UUID.randomUUID(), encoder.encode(UUID.randomUUID().toString()), true)).getUserId();
+        registrationOptionsFor(otherId, new MockHttpSession());   // 他人にもパスキーの利用者（user_entities）がある状態にする
+        // 前提：他人の行がある（無ければ「利用者が無いので断る」に落ち、持ち主と比べる確かめを通らない）
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM user_entities WHERE name = ?", Integer.class, otherId)).isEqualTo(1);
+
+        MockHttpServletResponse others = deleteCredential(credentialId(), user(otherId), true);
+        MockHttpServletResponse missing = deleteCredential(new Bytes(new SoftwareAuthenticator().credentialId()).toBase64UrlString(), user(otherId), true);
+
+        assertThat(others.getStatus()).isEqualTo(403);
+        assertThat(stored()).isNotNull();
+        // 他人のパスキーがあるかどうかが、応答で分からない
+        assertThat(missing.getStatus()).isEqualTo(others.getStatus());
+        assertThat(missing.getContentAsString()).isEqualTo(others.getContentAsString());
+        assertThat(missing.getContentType()).isEqualTo(others.getContentType());
+        assertThat(missing.getHeaderNames()).containsExactlyInAnyOrderElementsOf(others.getHeaderNames());
+    }
+
+    @Test
+    void ログインしていなければ消せない() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+
+        assertThat(deleteCredential(credentialId(), null, true).getStatus()).isEqualTo(403);
+        assertThat(stored()).isNotNull();
+    }
+
+    @Test
+    void CSRFトークンが無ければ本人でも消せない() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+
+        assertThat(deleteCredential(credentialId(), user(userId), false).getStatus()).isEqualTo(403);
+        assertThat(stored()).isNotNull();
+    }
+
+    private String credentialId() {
+        return new Bytes(authenticator.credentialId()).toBase64UrlString();
+    }
+
+    private MockHttpServletResponse deleteCredential(String id, RequestPostProcessor principal, boolean withCsrf) throws Exception {
+        MockHttpServletRequestBuilder request = delete("/webauthn/register/" + id);
+        if (withCsrf) {
+            request = request.with(csrf());
+        }
+        if (principal != null) {
+            request = request.with(principal);
+        }
+        return mvc.perform(request).andReturn().getResponse();
+    }
+
     // --- 内部 ID（docs/harness.md §7.14・Q4） ---
 
     @Test
@@ -488,8 +552,12 @@ class PasskeyVerificationTest {
     }
 
     private JsonNode registrationOptions(MockHttpSession session) throws Exception {
+        return registrationOptionsFor(userId, session);
+    }
+
+    private JsonNode registrationOptionsFor(String id, MockHttpSession session) throws Exception {
         RecentAuthentication.record(session, clock);  // 直近にログインした扱い（再認証は ReauthenticationTest で確かめる）
-        return json.readTree(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()).with(user(userId)))
+        return json.readTree(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()).with(user(id)))
                 .andReturn().getResponse().getContentAsString());
     }
 
