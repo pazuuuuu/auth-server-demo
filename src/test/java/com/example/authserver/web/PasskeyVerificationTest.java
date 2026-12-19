@@ -103,14 +103,18 @@ class PasskeyVerificationTest {
     @Autowired
     MutableClock clock;
 
+    @Autowired
+    org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     private final ObjectMapper json = new ObjectMapper();
     private String username;
+    private String userId;
     private SoftwareAuthenticator authenticator;
 
     @BeforeEach
     void setUp() {
         username = "pk-" + UUID.randomUUID();
-        users.save(new User(username, encoder.encode(UUID.randomUUID().toString()), true));
+        userId = users.save(new User(username, encoder.encode(UUID.randomUUID().toString()), true)).getUserId();
         authenticator = new SoftwareAuthenticator();
     }
 
@@ -348,6 +352,32 @@ class PasskeyVerificationTest {
         assertThat(session.getId()).isNotEqualTo(before);
     }
 
+    // --- 内部 ID（docs/harness.md §7.14・Q4） ---
+
+    @Test
+    void 登録のオプションの利用者の名前は利用者名で保存する名前は内部ID() throws Exception {
+        JsonNode user = registrationOptions(new MockHttpSession()).path("user");
+
+        // 端末のパスキーの一覧に出る名前は利用者名（D4）。user.id（user handle）は保存したものと同じ
+        assertThat(user.path("name").asText()).isEqualTo(username);
+        assertThat(user.path("displayName").asText()).isEqualTo(username);
+        assertThat(jdbc.queryForObject("SELECT name FROM user_entities WHERE id = ?", String.class,
+                user.path("id").asText())).isEqualTo(userId);
+    }
+
+    @Test
+    void 利用者名を変えても登録済みのパスキーでログインでき名前は内部IDのまま() throws Exception {
+        assertThat(register(Response.registration())).isTrue();
+        jdbc.update("UPDATE users SET username = ? WHERE username = ?", username + "-renamed", username);
+
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        assertThat(postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()))
+                .getResponse().getStatus()).isEqualTo(200);
+        assertThat(((org.springframework.security.core.context.SecurityContext) session.getAttribute(SECURITY_CONTEXT))
+                .getAuthentication().getName()).isEqualTo(userId);
+    }
+
     // --- 登録の前の再認証（docs/harness.md §7.13・Q1） ---
 
     @Test
@@ -369,7 +399,9 @@ class PasskeyVerificationTest {
     @Test
     void パスキーでログインしたセッションでも5分を過ぎたらパスワードを入れ直せば登録できる() throws Exception {
         String password = UUID.randomUUID().toString();
-        users.save(new User(username, encoder.encode(password), true));
+        User user = users.findById(username).orElseThrow();
+        user.setPassword(encoder.encode(password));
+        users.save(user);
         assertThat(register(Response.registration())).isTrue();
         MockHttpSession session = new MockHttpSession();
         String challenge = authenticationOptions(session).path("challenge").asText();
@@ -427,7 +459,7 @@ class PasskeyVerificationTest {
 
     private JsonNode registrationOptions(MockHttpSession session) throws Exception {
         RecentAuthentication.record(session, clock);  // 直近にログインした扱い（再認証は ReauthenticationTest で確かめる）
-        return json.readTree(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()).with(user(username)))
+        return json.readTree(mvc.perform(post("/webauthn/register/options").session(session).with(csrf()).with(user(userId)))
                 .andReturn().getResponse().getContentAsString());
     }
 
@@ -442,7 +474,7 @@ class PasskeyVerificationTest {
      */
     private boolean postRegistration(MockHttpSession session, String body) throws Exception {
         try {
-            MvcResult result = mvc.perform(post("/webauthn/register").session(session).with(csrf()).with(user(username))
+            MvcResult result = mvc.perform(post("/webauthn/register").session(session).with(csrf()).with(user(userId))
                     .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
             return result.getResponse().getStatus() == 200;
         } catch (Exception ex) {

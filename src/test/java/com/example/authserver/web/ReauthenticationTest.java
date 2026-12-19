@@ -151,7 +151,9 @@ class ReauthenticationTest {
     void 無効にされた利用者は正しいパスワードでも入れ直しにならない() throws Exception {
         MockHttpSession session = loginWithPassword();
         clock.advance(WINDOW.plusMinutes(1));
-        users.save(new User(username, encoder.encode(password), false));
+        User user = users.findById(username).orElseThrow();
+        user.setEnabled(false);
+        users.save(user);
 
         mvc.perform(post("/reauthenticate").session(session).with(csrf()).param("password", password))
                 .andExpect(redirectedUrl("/reauthenticate?error"));
