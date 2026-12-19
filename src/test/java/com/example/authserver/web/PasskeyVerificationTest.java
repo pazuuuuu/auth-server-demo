@@ -352,6 +352,22 @@ class PasskeyVerificationTest {
         assertThat(session.getId()).isNotEqualTo(before);
     }
 
+    @Test
+    void 無効にした利用者は正しいパスキーでもログインさせない() throws Exception {
+        // パスワードのログインと同じく、利用者の状態を確かめる（docs/harness.md §7.15）
+        assertThat(register(Response.registration())).isTrue();
+        User user = users.findById(username).orElseThrow();
+        user.setEnabled(false);
+        users.save(user);
+
+        MockHttpSession session = new MockHttpSession();
+        String challenge = authenticationOptions(session).path("challenge").asText();
+        MvcResult result = postLogin(session, authenticator.assertion(challenge, userHandle(), Response.assertion()));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(401);
+        assertThat(session.getAttribute(SECURITY_CONTEXT)).isNull();
+    }
+
     // --- 内部 ID（docs/harness.md §7.14・Q4） ---
 
     @Test
