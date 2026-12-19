@@ -163,12 +163,14 @@ class HarnessEventsTest(RepoTestCase):
     # --- human（v0.18。チャットでの利用者の指摘） ---
 
     def test_humanはブランチごとにH1から数え_outcomeはopenで記録する(self):
+        self.events("reviewer", self.report({"id": "R1"}))  # human 以外の行は数えない
         self.assertEqual(self.events("human", "--rule", "gap/unbacked-spec", "--note", "決めていない仕様を入れた",
                                      "--file", "src/A.java", "--severity", "red")[0], 0)
         self.assertEqual(self.events("human", "--rule", "review/rfc-conformance", "--note", "要約")[0], 0)
         self.git("checkout", "-q", "-b", "feat/x")
         self.assertEqual(self.events("human", "--rule", "gap/x", "--note", "別のブランチ")[0], 0)
         rows = [r for r in self.store() if r["source"] == "human"]
+        self.assertEqual(len(self.store()), 4)
         self.assertEqual([(r["id"], r["rule"], r["severity"], r["outcome"]) for r in rows],
                          [("H1", "gap/unbacked-spec", "red", "open"), ("H2", "review/rfc-conformance", "yellow", "open"),
                           ("H1", "gap/x", "yellow", "open")])
@@ -181,7 +183,15 @@ class HarnessEventsTest(RepoTestCase):
                      ("--rule", "gap/x"),                                 # 要約が無い
                      ("--rule", "gap/x", "--note", "1行目\n2行目"),       # 複数行
                      ("--rule", "gap/x", "--note", "n" * 301),            # 長すぎる
-                     ("--rule", "gap/x", "--note", "要約", "--severity", "high")):
+                     ("--rule", "gap/x", "--note", "要約\tタブ"),          # 制御文字
+                     ("--rule", "gap/x", "--note", "要約", "--severity", "high"),
+                     ("--rule", "gap/x", "--note", "--file"),             # 値の書き忘れで次のオプションを値に取らない
+                     ("--rule", "gap/x", "--note", "要約", "--severity", "--file", "A.java"),
+                     ("--rule", "gap/x", "--note", "要約", "--file", "/home/u/A.java"),   # 絶対パス
+                     ("--rule", "gap/x", "--note", "要約", "--file", "~/A.java"),
+                     ("--rule", "gap/x", "--note", "要約", "--file", "src/../../A.java"),  # 外へ出る
+                     ("--rule", "gap/x", "--note", "要約", "--file", "C:/A.java"),
+                     ("--rule", "gap/x", "--note", "要約", "--file", "f" * 201)):
             code, _, err = self.events("human", *args)
             self.assertEqual(code, 2, args)
             self.assertIn("[harness]", err)

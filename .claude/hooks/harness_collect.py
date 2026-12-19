@@ -196,6 +196,12 @@ def own_run(api, run):
     return ((run.get("head_repository") or {}).get("full_name") or "").lower() == api.repo.lower()
 
 
+def same_repo_pr(api, pr):
+    """PR の元のブランチがこのリポジトリにあるか（fork の PR でないか）。"""
+    head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name") or ""
+    return head_repo.lower() == api.repo.lower()
+
+
 def ci_rows_from_artifact(api, run):
     if not own_run(api, run) or (run.get("run_attempt") or 1) > 1:
         return None  # fork の実行・再実行（前の回のアーティファクトと見分けられない）は build ジョブの結果だけを使う
@@ -272,8 +278,11 @@ def collect(data, api):
     for pr in pulls:
         if not pr.get("merged_at") or pr["number"] in state["prs"]:
             continue
+        # human（v0.18）はこのリポジトリのブランチから出た PR の説明からだけ受け付ける（fork の PR は捨てる。
+        # CI のアーティファクトで fork の分を捨てるのと同じ考え方。人の指摘を外から書き足させない）
+        sources = PR_BLOCK_SOURCES if same_repo_pr(api, pr) else tuple(s for s in PR_BLOCK_SOURCES if s != "human")
         for raw in parse_pr_block(pr.get("body")):
-            r = sanitize(raw, PR_BLOCK_SOURCES)
+            r = sanitize(raw, sources)
             if r and r["rule"] in ("ci/result", "pr/merged"):
                 continue  # 集計の元は API から作る
             if r and r["rule"] == "harness/stop-block" and r["source"] != "stop":

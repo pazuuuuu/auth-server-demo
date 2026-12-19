@@ -397,15 +397,18 @@ Spring Security 6.4.1 の `Webauthn4JRelyingPartyOperations` を読んで分か�
 | 問い | 案 | 決定 | 理由 |
 |---|---|---|---|
 | チャットでの指摘をループに入れるか | A 出どころ `human` の口を足し、指摘を受けたらその場で Claude が1行の要約を記録して PR の隠しブロックに入れる／B 指摘は PR のレビューコメントで書いてもらい、§8.5 のコメントの収集を作る／C 今のまま（docs の文章だけ） | **A** | 今の形（JSONL・隠しブロック・週次の収集）をそのまま使え、作る量が小さい。漏れの表で「センサーでは捕まらず、人が見つけたもの」が数えられる。B は §8.5 の予定どおり後から足せる（出どころは同じ `human`） |
-| 収集で PR の説明の `human` を受け付けるか | A 受け付ける（`PR_BLOCK_SOURCES` に足す）／B 今のまま捨てる | **A**（実装の判断。戻せる） | 前は「人のレビューはまだ集めていない」段階で、わざと外した記録は無い。隠しブロックは reviewer の事象と同じく PR を作る側（Claude）が書くので、信頼の度合いは変わらない。CI のアーティファクトからの `human` は今までどおり捨てる |
+| 収集で PR の説明の `human` を受け付けるか | A すべての PR から受け付ける／B このリポジトリのブランチから出た PR からだけ受け付ける（fork の PR は捨てる）／C 今のまま捨てる | **B**（実装の判断。戻せる） | v0.10 では、人の指摘は §8.5 の API の収集（PR のレビューコメント）で集める見込みで、PR 説明の `human` は**わざと捨てていた**（§8.4 の変異「PR 説明の human も受け付ける」で確かめていた）。v0.18 はその判断を上書きせず、新しい判断として足す：チャットでの指摘は API では取れず、記録を書けるのは PR を作る側（Claude）だけなので、隠しブロックで運ぶ。ただし人の指摘を外から書き足させないよう、受け付ける範囲は一番狭くし、CI のアーティファクトで fork の分を捨てるのと同じく、元のブランチがこのリポジトリにある PR だけにする。CI のアーティファクトからの `human` は今までどおり捨てる |
 | ルールID | 既存のルール・観点に当たればそれ、当たらなければ `gap/<短い名前>` | — | §2 の事象の形の決まり（センサーの穴）に合わせる |
 
 - 使い方：`python3 .claude/hooks/harness_events.py human --rule <ID> --note <1行の要約> [--file <パス>] [--severity red|yellow|info]`。id はブランチごとに H1, H2…。`pr-block --outcome H1=fixed` で扱いを渡す（指定が無ければ open）
 - ★public：利用者の言葉を写さない。何が起きたかを、ファイル・ルールID・1行の要約にする（§1）。要約は300字・1行まで（形の違う値は書かずに失敗する）
 - 記録するもの：利用者が見つけた不具合・取り違え・決めていない仕様・ガイドの穴。記録しないもの：やり方の指示（「毎回〜して」）そのもの＝ガイドを直す方で受ける。決めてもらった判断＝docs の判断表に残す
+- 作業ブランチが無いとき・PR のマージ後に指摘されたとき：次の作業ブランチを作ってから記録し、要約に元の PR 番号（`#NN`）を書く（1件目の H1 と同じ扱い。漏れの表では記録を付けた PR の1件として数える）
+- reviewer の指摘と同じものを利用者も指摘したとき：同じルールID と `--file` で記録する（漏れの表は PR・ルール・場所で1件にし、前の段＝reviewer に数える）。`--file` はリポジトリ内の相対パスだけ（絶対パス・`~`・`..`・制御文字は失敗にする）
 - 1件目：§7.11 Q5（`gap/unbacked-spec`。PR #20 で直した。記録はこの口を入れた PR に付けた＝漏れの表ではこの PR の1件として数える）
-- テスト：`test_harness_events.py`（H1… の数え方・形の違う値で失敗・pr-block の outcome）、`test_harness_collect.py`（隠しブロックの `human` を受け付ける・漏れの表で human の段に数える）
-- わざと破って確かめた：`PR_BLOCK_SOURCES` から `human` を外す → 隠しブロックのテストが落ちる。要約の改行の確認を外す → 形のテストが落ちる
+- テスト：`test_harness_events.py`（H1… の数え方＝human 以外の行は数えない・形の違う値で失敗＝制御文字・値の書き忘れ・外のパス・pr-block の outcome）、`test_harness_collect.py`（隠しブロックの `human` を受け付ける・fork の PR の `human` は捨てる・漏れの表で human の段に数える・reviewer と同じルールと場所なら reviewer の段で1件）
+- わざと破って確かめた：`PR_BLOCK_SOURCES` から `human` を外す → 隠しブロックのテストが落ちる。fork の PR の確かめを外す → fork のテストが落ちる。要約の制御文字の確認を改行だけに戻す・`--file` の確かめを外す・`--` で始まる値を値として取る → どれも形のテストが落ちる
+- `harness-reviewer`（1周目）：🔴1件（v0.10 でわざと外していたのを「記録は無い」と書いていた＝§8.4 を見落とした。上の判断の理由を直し、§8.1・§8.2・docstring の出どころの一覧に human を足した）と🟡4件（fork の PR からの `human`・ブランチが無いときの記録のしかた・`--file` と要約の形・テストの穴）を直した。見落としは `grep` の結果を行の途中で切って読んだため。`/pre-pr` の 3.5 に「前の判断を変えたなら、その記録を全文で確かめる」を足した
 
 ## 8. 段階3：収集ルーチンと週次レポート（v0.10・2026-12-11）
 
@@ -415,14 +418,14 @@ Spring Security 6.4.1 の `Webauthn4JRelyingPartyOperations` を読んで分か�
 
 | 部品 | 置き場所 | 備考 |
 |---|---|---|
-| 収集とレポート | `.claude/hooks/harness_collect.py` | `collect`：CI の実行（アーティファクト `harness-events`。期限切れなら **`build` ジョブの結果**から `ci/result` だけを作る＝`recorded_by: collect:run`。`slo-rules` の結果は使わない＝CLAUDE.md「記録するのは `build` ジョブだけ」）と、マージされた PR の説明の隠しブロック（stop・pre-pr・reviewer）と `pr/merged` を、`events/YYYY-MM.jsonl` に追記する。済んだ実行（実行 id と `run_attempt`）と PR は `state.json` に覚えて2度入れない。再実行で `run_attempt` が増えた実行は、`build` ジョブの結果から `ci/result` を作り直す（前の回のアーティファクトと見分けられないので、再実行ではアーティファクトを読まない。レポートは同じコミットの最後の結果を使う）。`report`：`reports/YYYY-Www.md`（既定は前の週） |
+| 収集とレポート | `.claude/hooks/harness_collect.py` | `collect`：CI の実行（アーティファクト `harness-events`。期限切れなら **`build` ジョブの結果**から `ci/result` だけを作る＝`recorded_by: collect:run`。`slo-rules` の結果は使わない＝CLAUDE.md「記録するのは `build` ジョブだけ」）と、マージされた PR の説明の隠しブロック（stop・pre-pr・reviewer。v0.18 から human＝§7.12）と `pr/merged` を、`events/YYYY-MM.jsonl` に追記する。済んだ実行（実行 id と `run_attempt`）と PR は `state.json` に覚えて2度入れない。再実行で `run_attempt` が増えた実行は、`build` ジョブの結果から `ci/result` を作り直す（前の回のアーティファクトと見分けられないので、再実行ではアーティファクトを読まない。レポートは同じコミットの最後の結果を使う）。`report`：`reports/YYYY-Www.md`（既定は前の週） |
 | 定期実行 | `.github/workflows/harness-collect.yml` | 毎週月曜 01:23 UTC（10:23 JST）と手動（`workflow_dispatch`。週を指定できる）。`harness-data` に書くのはこのワークフローだけ（書き手を1つ）。初回はマージ後に手動で1回動かし、今までの分を取り込む（2026-12-11 利用者判断・PR #12 案A） |
 | テスト | `.claude/hooks/tests/test_harness_collect.py` | 22件。偽の `gh` を PATH に置き、別プロセスで呼ぶ（§7.1 のフックのテストと同じ考え方）。CI の `build` で流れる |
 | 記録の置き場所 | 孤立ブランチ `harness-data` | `events/`（追記のみ）・`reports/`・`state.json`・`README.md`。main と履歴を共有しない |
 
 ### 8.2 守り
 
-- **外から来る文字列**：PR 説明と CI のアーティファクトはデータとして JSON の行を読むだけ。出どころは stop・pre-pr・reviewer、CI のアーティファクトは ci だけを受け付け、outcome・severity は列挙、ルールIDと `at` は形（ルールIDは英数字と `_./-`、`at` は `YYYY-MM-DDThh:mm:ssZ`）で絞り、値は300字で切り、改行・制御文字は空白にする。知らないキー・入れ子は捨てる。`at` は月のファイル名と週を決めるので、形が違えば API の時刻（PR はマージの時刻・CI は実行の時刻）を入れ、ファイル名の前にも月の形を確かめる（`events/` の外に書かせない）
+- **外から来る文字列**：PR 説明と CI のアーティファクトはデータとして JSON の行を読むだけ。出どころは stop・pre-pr・reviewer（v0.18 から human も。このリポジトリのブランチから出た PR だけ＝§7.12）、CI のアーティファクトは ci だけを受け付け、outcome・severity は列挙、ルールIDと `at` は形（ルールIDは英数字と `_./-`、`at` は `YYYY-MM-DDThh:mm:ssZ`）で絞り、値は300字で切り、改行・制御文字は空白にする。知らないキー・入れ子は捨てる。`at` は月のファイル名と週を決めるので、形が違えば API の時刻（PR はマージの時刻・CI は実行の時刻）を入れ、ファイル名の前にも月の形を確かめる（`events/` の外に書かせない）
 - **集計の元は API から作ったものだけ**：`ci/result`・`pr/merged` は PR 説明からは受け付けず（`harness/stop-block` も出どころ stop からだけ）、レポートも `recorded_by` が `collect:run`・`collect:artifact`・`collect:pr` のものだけで main-red・merged-red・マージされた PR を数える（PR 説明に偽の success や main-red を書いても数字は変わらない）
 - **CI のアーティファクトも外から来る**：fork からの PR の実行は fork 側のスクリプトが `ci.jsonl` を書くので、このリポジトリのブランチからの実行（`head_repository`）でなければアーティファクトを読まず、`build` ジョブの結果だけを使う。`pr`・`commit`・`run` はアーティファクトの値でなく API の値で上書きする
 - **書き込み権限**：`contents: write` を持つのは定期実行のワークフローだけで、`pull_request` では動かない（PR のコードが書き込み権限で動くことはない）。取り出し（checkout）は2つとも `persist-credentials: false` にし、トークンは push の段でだけ渡す（外の入力を処理するあいだ、書き込みトークンをディスクに置かない。ただし収集の段の環境変数 `GH_TOKEN` は同じトークン＝§8.5）。これで足りるとして、ジョブは分けない（2026-12-11 利用者判断・PR #12 案A。外の入力の扱いを広げるときに分ける）。ビルド用の `ci.yml` は今までどおり `contents: read`（ビルドの CI には書き込み権限を渡さない。§4）
@@ -444,7 +447,7 @@ Spring Security 6.4.1 の `Webauthn4JRelyingPartyOperations` を読んで分か�
 ### 8.4 確かめたこと
 
 - 実データ（2026-12-11 時点：CI の実行 31・マージされた PR 11）で `collect` を流し、76件を取り込んだ。もう一度流して0件（2度入れない）。CI のアーティファクトはすべて期限切れだったので、`ci/result` は実行の情報から作られた。2026-W41〜W43 のレポートを出し、W43 では PR #9〜#11 の reviewer の指摘16件が漏れの表に出た
-- わざと破って確かめた（どれも `test_harness_collect.py` が落ちる）：outcome の列挙を外す／済んだ実行を覚えない／漏れを初めての段でなく最後の段で数える／抑止を漏れに入れる／merged-red を最初の CI で判定する／マージされていない PR も入れる／PR 説明の human も受け付ける。（`harness-reviewer` の指摘で直した後）実行全体の結果を使う／`at` の形を確かめない／月の形を確かめない／fork の実行のアーティファクトを読む／アーティファクトの pr・commit をそのまま使う／`run_attempt` を見ない／制御文字を残す。（2周目の後）再実行でもアーティファクトを読む／PR 説明の ci/result・pr/merged を受け付ける／出どころが stop でない stop-block を受け付ける／レポートで `recorded_by` を見ない
+- わざと破って確かめた（どれも `test_harness_collect.py` が落ちる）：outcome の列挙を外す／済んだ実行を覚えない／漏れを初めての段でなく最後の段で数える／抑止を漏れに入れる／merged-red を最初の CI で判定する／マージされていない PR も入れる／PR 説明の human も受け付ける（v0.10 の時点。v0.18 で受け付けるように変えた＝§7.12）。（`harness-reviewer` の指摘で直した後）実行全体の結果を使う／`at` の形を確かめない／月の形を確かめない／fork の実行のアーティファクトを読む／アーティファクトの pr・commit をそのまま使う／`run_attempt` を見ない／制御文字を残す。（2周目の後）再実行でもアーティファクトを読む／PR 説明の ci/result・pr/merged を受け付ける／出どころが stop でない stop-block を受け付ける／レポートで `recorded_by` を見ない
 - `harness-reviewer`（1周目）：🔴2件（期限切れのときに実行全体の結果を使い `slo-rules` だけの失敗も main-red にする・外から来た `at` をファイル名に使う）と🟡3件（fork の実行のアーティファクト・再実行・書き込みトークンの置き場所）を直した。実データでは成功以外の CI の実行が無かったので、2026-W41〜W43 のレポートの数字は直す前と同じ。2周目：🔴0件・🟡4件。再実行のアーティファクト・PR 説明からのメタのルール・docstring の食い違いを直した。`state.json` の古い形式（1周目の版）は `harness-data` に書かれる前に直したので、移行の処理は入れていない
 
 ### 8.5 残り

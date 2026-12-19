@@ -52,8 +52,9 @@ def run(id_, event="pull_request", branch="feat/x", conclusion="success", sha="a
             "_jobs": {"build": conclusion if build is None else build, "slo-rules": slo}}
 
 
-def pull(number, body="", merged_at="2026-12-08T02:00:00Z", sha="aaaaaaa000", ref="feat/x"):
-    return {"number": number, "body": body, "merged_at": merged_at, "head": {"sha": sha, "ref": ref}}
+def pull(number, body="", merged_at="2026-12-08T02:00:00Z", sha="aaaaaaa000", ref="feat/x", repo=REPO):
+    return {"number": number, "body": body, "merged_at": merged_at,
+            "head": {"sha": sha, "ref": ref, "repo": {"full_name": repo}}}
 
 
 class CollectTestCase(unittest.TestCase):
@@ -195,6 +196,16 @@ class CollectTest(CollectTestCase):
         self.assertNotIn("nested", rv)
         self.assertEqual((rows[4]["commit"], rows[4]["at"]), ("aaaaaaa", "2026-12-08T02:00:00Z"))
 
+    def test_forkのPR説明のhumanは捨てる(self):
+        # v0.18：人の指摘はこのリポジトリのブランチから出た PR からだけ（fork から書き足させない）
+        body = "<!-- harness-events\n" + jl(
+            {"source": "human", "rule": "gap/y", "outcome": "open"},
+            {"source": "reviewer", "rule": "review/x", "outcome": "open"}) + "-->\n"
+        self.routes({}, [], [pull(5, body, repo="someone/fork"), pull(6, body)])
+        self.collect()
+        got = [(r["pr"], r["source"]) for r in self.events() if r["source"] != "github"]
+        self.assertEqual(got, [(5, "reviewer"), (6, "human"), (6, "reviewer")])
+
     def test_外から来たatは形を確かめ_events_の外にファイルを作らない(self):
         body = "<!-- harness-events\n" + jl(
             {"source": "stop", "rule": "a", "at": "../stat"},
@@ -291,7 +302,7 @@ class ReportTest(CollectTestCase):
         self.assertIn("| `review/a` | 2 | 1（50%） |", text)
 
     def test_チャットでの利用者の指摘はhumanの段で漏れに数える(self):
-        # v0.18：センサーでなく人が見つけたもの（harness_events.py human）。reviewer で同じものが捕まっていれば reviewer に数える
+        # v0.18：センサーでなく人が見つけたもの（harness_events.py human）は human の段に数える
         self.write_events(
             {"at": "2026-12-08T01:00:00Z", "source": "human", "rule": "gap/unbacked-spec", "id": "H1", "pr": 5, "outcome": "fixed"},
             {"at": "2026-12-08T01:00:00Z", "source": "reviewer", "rule": "review/a", "id": "r1-R1", "pr": 5, "outcome": "fixed"},
@@ -299,6 +310,16 @@ class ReportTest(CollectTestCase):
         text = self.report()
         self.assertIn("| reviewer | 1 | 50% |", text)
         self.assertIn("| human | 1 | 50% |", text)
+
+    def test_reviewerと同じルール_場所のhumanはreviewerの段で1件に数える(self):
+        # 同じ指摘を両方で記録しても重ねない（§7.12：reviewer と同じなら同じルールと --file で記録する）
+        self.write_events(
+            {"at": "2026-12-08T01:00:00Z", "source": "reviewer", "rule": "review/a", "id": "r1-R1", "file": "A.java", "pr": 5, "outcome": "fixed"},
+            {"at": "2026-12-08T01:00:00Z", "source": "human", "rule": "review/a", "id": "H1", "file": "A.java", "pr": 5, "outcome": "fixed"},
+            {"at": "2026-12-08T02:00:00Z", "source": "github", "rule": "pr/merged", "pr": 5, "commit": "aaaaaaa"})
+        text = self.report()
+        self.assertIn("| reviewer | 1 | 100% |", text)
+        self.assertIn("| human | 0 | 0% |", text)
 
     def test_APIから作っていないci_resultとpr_mergedはレポートで数えない(self):
         self.write_events(
