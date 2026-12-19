@@ -35,7 +35,10 @@ public class UserConfig {
                 return;
             }
             // 既にあっても DEMO_USER_PASSWORD で上書きする（以前の版が作った既知のパスワードを残さない）
-            userRepository.save(new User("user", passwordEncoder.encode(demoPassword), true));
+            // 既にいればパスワードだけ変える（new User で上書きすると、返り値は DB に無い内部 ID を持つ＝docs/harness.md §7.14）
+            User user = userRepository.findById("user").orElseGet(() -> new User("user", null, true));
+            user.setPassword(passwordEncoder.encode(demoPassword));
+            userRepository.save(user);
         };
     }
 }

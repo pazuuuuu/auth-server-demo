@@ -27,6 +27,7 @@ public class User implements UserDetails {
     public User() {
     }
 
+    /** 新しい利用者を作る（内部 ID も新しく作る）。既にいる利用者名で作って save しない：DB の ID は変わらないが、返り値は DB に無い ID を持つ */
     public User(String username, String password, boolean enabled) {
         this.username = username;
         this.userId = UUID.randomUUID().toString();

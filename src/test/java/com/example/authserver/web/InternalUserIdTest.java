@@ -115,9 +115,17 @@ class InternalUserIdTest {
                     + " VALUES (?, ?, CURRENT_TIMESTAMP)", "t-" + handle, "a-" + handle);
             jdbc.update("INSERT INTO oauth2_authorization_consent (registered_client_id, principal_name, authorities)"
                     + " VALUES ('c', ?, 'SCOPE_profile')", legacy);
-            // 今の形の行（内部 ID を指す）は残す
+            // 残す行：内部 ID を指す同意と認可・利用者ではない principal（クライアントの認可。利用者名と同じ名前でも）・ほかの名前
             jdbc.update("INSERT INTO oauth2_authorization_consent (registered_client_id, principal_name, authorities)"
                     + " VALUES ('c', ?, 'SCOPE_profile')", userId);
+            jdbc.update("INSERT INTO oauth2_authorization (id, registered_client_id, principal_name, authorization_grant_type)"
+                    + " VALUES (?, 'c', ?, 'authorization_code')", "keep-id-" + handle, userId);
+            jdbc.update("INSERT INTO oauth2_authorization (id, registered_client_id, principal_name, authorization_grant_type)"
+                    + " VALUES (?, 'c', ?, 'client_credentials')", "keep-cc-" + handle, legacy);
+            jdbc.update("INSERT INTO oauth2_authorization (id, registered_client_id, principal_name, authorization_grant_type)"
+                    + " VALUES (?, 'c', 'some-client', 'client_credentials')", "keep-client-" + handle);
+            jdbc.update("INSERT INTO oauth2_authorization (id, registered_client_id, principal_name, authorization_grant_type)"
+                    + " VALUES (?, 'c', 'not-a-user', 'authorization_code')", "keep-other-" + handle);
         } finally {
             InternalUserIdMigrationAccess.migrate(jdbc, transactions);
             InternalUserIdMigrationAccess.migrate(jdbc, transactions);  // 2回動かしても同じ
@@ -126,10 +134,14 @@ class InternalUserIdTest {
         String assigned = users.findById(legacy).orElseThrow().getUserId();
         assertThat(UUID.fromString(assigned).version()).isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT name FROM user_entities WHERE id = ?", String.class, handle)).isEqualTo(assigned);
-        assertThat(count("oauth2_authorization", "principal_name", legacy)).isZero();
+        assertThat(count("oauth2_authorization", "id", "a-" + handle)).isZero();
         assertThat(count("oauth2_authorization_consent", "principal_name", legacy)).isZero();
         assertThat(count("oauth2_rotated_refresh_token", "authorization_id", "a-" + handle)).isZero();
         assertThat(count("oauth2_authorization_consent", "principal_name", userId)).isEqualTo(1);
+        assertThat(count("oauth2_authorization", "id", "keep-id-" + handle)).isEqualTo(1);
+        assertThat(count("oauth2_authorization", "id", "keep-cc-" + handle)).isEqualTo(1);
+        assertThat(count("oauth2_authorization", "id", "keep-client-" + handle)).isEqualTo(1);
+        assertThat(count("oauth2_authorization", "id", "keep-other-" + handle)).isEqualTo(1);
         // id はもう NULL にできない
         assertThat(jdbc.queryForObject("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'id'",
                 String.class)).isEqualTo("NO");
@@ -173,6 +185,12 @@ class InternalUserIdTest {
                         .param("grant_type", "authorization_code").param("code", code)
                         .param("redirect_uri", REDIRECT).param("code_verifier", VERIFIER))
                 .andReturn().getResponse().getContentAsString());
-        return jwtDecoder.decode(tokens.path("id_token").asText()).getSubject();
+        String sub = jwtDecoder.decode(tokens.path("id_token").asText()).getSubject();
+        // アクセストークンと userinfo の sub も同じ（OIDC Core §5.3.2）
+        String accessToken = tokens.path("access_token").asText();
+        assertThat(jwtDecoder.decode(accessToken).getSubject()).isEqualTo(sub);
+        assertThat(json.readTree(mvc.perform(get("/userinfo").header("Authorization", "Bearer " + accessToken))
+                .andReturn().getResponse().getContentAsString()).path("sub").asText()).isEqualTo(sub);
+        return sub;
     }
 }

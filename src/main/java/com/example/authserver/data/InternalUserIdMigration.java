@@ -14,7 +14,7 @@ import java.util.UUID;
  * <ol>
  *   <li>id の無い利用者に、ランダムな UUID を入れる</li>
  *   <li>パスキーの利用者（user_entities.name）を、利用者名から内部 ID に書き換える（登録済みのパスキーで今までどおりログインできる）</li>
- *   <li>利用者名で保存された認可・同意（principal_name）を消す。保存した JSON にも利用者名が入っているので書き換えない
+ *   <li>利用者名で保存された利用者の認可・同意（principal_name）を消す（内部 ID の行・client_credentials の認可は残す）。保存した JSON にも利用者名が入っているので書き換えない
  *       （利用者はもう一度ログインし、同意する）</li>
  *   <li>id を NOT NULL にする</li>
  * </ol>
@@ -37,10 +37,13 @@ public class InternalUserIdMigration {
             }
             int passkeys = jdbc.update("UPDATE user_entities SET name = (SELECT u.id FROM users u WHERE u.username = user_entities.name)"
                     + " WHERE name IN (SELECT username FROM users) AND name NOT IN (SELECT id FROM users)");
+            // 起動のたびに動くので、消すのは利用者名を指す行だけ。内部 ID を指す行と、クライアントの認可（client_credentials の
+            // principal_name は client_id。利用者名と同じ名前でも）は残す
             String byUsername = "principal_name IN (SELECT username FROM users) AND principal_name NOT IN (SELECT id FROM users)";
+            String userAuthorizations = byUsername + " AND authorization_grant_type <> 'client_credentials'";
             jdbc.update("DELETE FROM oauth2_rotated_refresh_token WHERE authorization_id IN (SELECT id FROM oauth2_authorization WHERE "
-                    + byUsername + ")");
-            int authorizations = jdbc.update("DELETE FROM oauth2_authorization WHERE " + byUsername);
+                    + userAuthorizations + ")");
+            int authorizations = jdbc.update("DELETE FROM oauth2_authorization WHERE " + userAuthorizations);
             int consents = jdbc.update("DELETE FROM oauth2_authorization_consent WHERE " + byUsername);
             if (!missing.isEmpty() || passkeys + authorizations + consents > 0) {
                 log.info("Internal user IDs: assigned {}, passkey users moved {}, authorizations removed {}, consents removed {}",

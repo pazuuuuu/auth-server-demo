@@ -413,24 +413,31 @@ Spring Security 6.4.1 の `Webauthn4JRelyingPartyOperations` を読んで分か�
 
 ### 7.14 変わらない内部 ID と `sub`（v0.20・2026-12-19）
 
-§7.11 の Q4（利用者判断・案A）を入れた。今までは利用者名（ログインに使う名前）が、`sub`・認可と同意の `principal_name`・パスキーの `user_entities.name` を兼ねていた。利用者名を変えると、アプリから見て別人になり、パスキーと同意も結び付かなくなる（OIDC Core §2 は `sub` が変わらないことを求める）。
+§7.11 の Q4（利用者判断・案A）を入れた。今までは利用者名（ログインに使う名前）が、`sub`・認可と同意の `principal_name`・パスキーの `user_entities.name` を兼ねていた。利用者名を変えると、アプリから見て別人になり、パスキーと同意も結び付かなくなる（OIDC Core §2 は `sub` をほかの利用者に割り当て直さないことを、§5.7 は `sub` と `iss` の組が RP の頼れる変わらない識別子であることを求める）。
 
 | 問い | 案 | 決定 | 理由 |
 |---|---|---|---|
 | D1 内部 ID をどこまで使うか | A ログインした後の利用者の名前（`Authentication#getName`）を内部 ID にする／B トークンの `sub` だけ差し替える | **A**（2026-12-19 利用者判断） | `sub`・`principal_name`・`user_entities.name` がひとつの変わらない値になる。B は同意とパスキーが利用者名に残り、変えると壊れる |
 | D2 ID の形 | A ランダムな UUID（v4）／B 時刻つき（v7） | **A**（同上） | 推測できず、作った時刻も漏れない（`sub` はアプリに保存される） |
-| D3 すでにある DB | A 起動時に足りない分を埋める（`InternalUserIdMigration`）／B Flyway 等を入れる／C 作り直してもらう | **A**（同上） | 何度動かしても同じ結果で、作る量が小さい。利用者名で保存した認可・同意は消す（保存した JSON にも利用者名が入っている）＝もう一度ログインと同意が要る。本番に利用者がいない今なら影響は無い |
+| D3 すでにある DB | A 起動時に足りない分を埋める（`InternalUserIdMigration`）／B Flyway 等を入れる／C 作り直してもらう | **A**（同上） | 何度動かしても同じ結果で、作る量が小さい。利用者名で保存した利用者の認可・同意は消す（保存した JSON にも利用者名が入っている）＝もう一度ログインと同意が要る。起動のたびに動くので、内部 ID を指す行とクライアントの認可（`client_credentials`）は残す（テストで固定）。本番に利用者がいない今なら影響は無い |
 | D4 端末のパスキーの一覧に出る名前 | A 利用者名のまま／B 内部 ID が出る | **A**（同上） | 利用者から見た変化を無くす。ブラウザに渡すオプションの `user.name`・`displayName` だけを利用者名にし、保存する `user_entities.name` は内部 ID のまま（登録の検証がオプションから使うのは `user.id` だけ） |
 | 主キー | A `users` の主キーは利用者名のまま、`id` を NOT NULL・UNIQUE で足す／B 主キーを `id` に変える | **A**（実装の判断。戻せる） | Q4 で決めたのは「ID を足す」こと（§7.11）。主キーを変えると、利用者名で引く今の処理（`findById`・パスワードの再設定）がすべて変わる。足すだけなら変更が小さい |
-| 利用者を探す処理 | ID で探す `JpaUserDetailsService`（Bean。パスキーのログイン・パスワードの入れ直し）と、利用者名で探す `LoginNameUserDetailsService`（フォームのログインだけ）に分ける | — （実装の判断。戻せる） | 1つで両方を探すと、利用者名の欄に ID を入れてもログインできてしまう。フォームのログインの認可マネージャーには親を付けない（Bean の `UserDetailsService`＝ID で探す側に流れない） |
+| 利用者を探す処理 | ID で探す `JpaUserDetailsService`（Bean。パスキーのログイン・パスワードの入れ直し）と、利用者名で探す `LoginNameUserDetailsService`（フォームのログインだけ）に分ける | — （実装の判断。戻せる） | 1つで両方を探すと、利用者名の欄に ID を入れてもログインできてしまう。フォームのログインの認証マネージャー（`AuthenticationManager`）には親を付けない（Bean の `UserDetailsService`＝ID で探す側に流れない） |
 
-- テスト：`InternalUserIdTest`（ID は v4 の UUID で利用者ごとに違う・利用者名の欄に ID を入れてもログインさせない・利用者名を変えても `sub` が変わらず同意の画面も出ない・移し替え）、`PasskeyVerificationTest`（登録のオプションの名前は利用者名で保存する名前は ID・利用者名を変えても登録済みのパスキーでログインできる）、`PasswordLoginAuthorizationTest`（`sub` は ID で利用者名ではない）、`LoginTest`（ログインした後の名前は ID）。`docs/rfc-conformance.md` に `sub-stable` の行を足した
-- わざと破って確かめた（どれも上のテストが落ちる）：フォームのログインで ID でも探す／ログインした後の名前を利用者名に戻す／オプションの名前を利用者名にしない／移し替えでパスキーの利用者を書き換えない／利用者名で保存した同意を消さない／`id` を NOT NULL にしない
+- テスト：`InternalUserIdTest`（ID は v4 の UUID で利用者ごとに違う・利用者名の欄に ID を入れてもログインさせない・利用者名を変えても `sub`（ID トークン・アクセストークン・userinfo）が変わらず同意の画面も出ない・移し替え＝消しすぎない行も）、`PasskeyVerificationTest`（登録のオプションの名前は利用者名で保存する名前は ID・利用者名を変えても登録済みのパスキーでログインできる）、`PasswordLoginAuthorizationTest`（`sub` は ID で利用者名ではない）、`LoginTest`（ログインした後の名前は ID）。`docs/rfc-conformance.md` に `sub-stable` の行を足した
+- わざと破って確かめた（どれも上のテストが落ちる）：フォームのログインで ID でも探す／ログインした後の名前を利用者名に戻す／オプションの名前を利用者名にしない／移し替えでパスキーの利用者を書き換えない／利用者名で保存した同意を消さない／消す条件から「利用者名を指す」を外す／`client_credentials` の認可も消す／`id` を NOT NULL にしない
+- PostgreSQL（2026-12-19・手元の PostgreSQL 16 で一度だけ。テストと CI は H2 の PostgreSQL 互換モード）：
+  - v0.19 の形の DB（`id` の無い `users`・利用者名を指すパスキーの利用者・利用者名の認可と同意・`client_credentials` の認可）から起動 → ID を埋め、パスキーの利用者を ID に書き換え、利用者の認可・同意・捨てたリフレッシュトークンを消し、`client_credentials` の認可は残し、`id` を NOT NULL にした。2回目・3回目の起動は何もせず ID も変わらない。JPA の検証（`ddl-auto=validate`）も通り、ログインの画面が開く
+  - 空の DB からも2回起動できる（`id` は NOT NULL・UNIQUE）
+  - 気をつけること：起動のたびに `ALTER TABLE users ADD COLUMN IF NOT EXISTS` と `SET NOT NULL` が動く。DB のロールが表の持ち主であること。`SET NOT NULL` は表を読んでロックを取る（利用者が多くなったら、移し終えた後にこの2つを外す）
+- 既存の利用者名で `new User(...)` を作って save しない（DB の内部 ID は `updatable=false` で変わらないが、返り値は DB に無い ID を持つ）。既にいる利用者は読んでから変える（`UserConfig` のデモ利用者も）
 - 既存のテストのうち `user("carol")` のようにログインしたことにするものは、名前がそのまま `sub` になる（DB の利用者を通らない）。本物のログインを通すテストで ID を確かめる
 - 残り：
   - 利用者名を変える機能そのもの（今は DB を直接変えるだけ。`password_reset_token.username` も変える）
   - `user_credentials` → `user_entities` の外部キーと索引（パスキーの2表の整合。次の PR の候補）
   - アプリごとに違う `sub`（pairwise）。今は `public` だけ
+  - パスキーのログインでも、無効にした利用者を止める（フォームのログインとパスワードの入れ直しは止めている。この PR の前からの穴で、次の PR の候補。テストを足して直す）
+  - PostgreSQL での確かめを CI に入れる（今は手元で一度確かめただけ。下の「PostgreSQL」）
 
 ### 7.12 チャットでの利用者の指摘を記録する口（v0.18・2026-12-19）
 
