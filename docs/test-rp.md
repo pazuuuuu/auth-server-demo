@@ -111,19 +111,21 @@ v0.3（2026-12-26。v0.1＝サーバー側でトークンを持つ RP `test-rp/`
 | 置き場所と道具 | `e2e/` に Node.js のプロジェクト（`@playwright/test`・Chromium）。依存は `package-lock.json` で固定 | 認可サーバ・2つの RP の外から、利用者と同じくブラウザで見る。どれのテストでもないので別のフォルダにする |
 | 何を起動するか | Playwright の `webServer` で、認可サーバ（`scripts/run-local.sh`＝`dev`・H2）→ テスト用 RP → SPA の順に起動し、終わったら止める | テスト用 RP は起動のときに認可サーバのディスカバリを読むので、認可サーバが先。PostgreSQL を立てずに済む（本番の DB との違いは見ない） |
 | 何を通すか | 2つの RP のそれぞれで、パスワードのログイン → 同意 → claim の表示 → ログアウト（認可サーバへ `id_token_hint` と戻り先）→ 次のログインでパスワードを聞かれる。SPA はさらに、ブラウザの保存領域にトークンが無い／再読み込みで入口に戻り、もう一度ログインするとパスワードを聞かれずに戻る／ブラウザのエラーなし | §3・§5.3 で手で確かめた流れをそのままテストにした。単体テストでは見えない、つなぎ目（保存・CORS・同意・ログアウト）を見る |
-| 秘密 | デモ利用者のパスワードとクライアントのシークレットは、通しのためだけの固定の値を `playwright.config.js` に書く | 起動ごとに H2 が空になり、本番にも手元にも使わない値。CI の secrets にすると、フォークからの PR で流れなくなる |
+| 秘密 | デモ利用者のパスワードとクライアントのシークレットは、通しのためだけの固定の値を `playwright.config.js` に書く。**本物の秘密は渡さない**（落ちたときのログと成果物は、公開リポジトリでは誰でも読める） | 起動ごとに H2 が空になり、署名鍵も起動ごとに作る。本番にも手元にも使わない値。CI の secrets にすると、フォークからの PR で流れなくなる |
 | 不安定さ | やり直し（retries）はしない。1つずつ順に流す。落ちたときだけ、画面の写し・HTML のレポート・認可サーバとテスト用 RP のログ（`e2e/logs/`）を CI の成果物 `test-reports`（7日）に入れる | 同意の記録を認可サーバで共有するので並べない。やり直しで通すと、たまに落ちる不具合を隠す |
 | CI | `build` ジョブの段 `e2e`（`npm ci`・`npx playwright install --with-deps chromium`・`npx playwright test`）。ほかの段が落ちても流す | 段ごとの結果を `ci/result` の `failed_steps` に残す（`docs/harness.md` §4） |
 | 規約テスト・Stop フック | `e2e/` も見張らない。テストは `/pre-pr` と CI で流す | §1 の `test-rp/` と同じ理由 |
-| テストのクラスパス | `useTestClasspath` で足されるのはテストの**依存**（H2）だけで、テストのクラスと設定（`target/test-classes`）は入らない。テストの `@TestConfiguration`（止まった時計など）や `src/test/resources/application.properties` は通しの認可サーバに効かない | 確かめた：起動の記録（`org.springframework.context.annotation` を DEBUG）で、部品の探索の候補に `test-classes` が1つも出ない。issuer は `dev` の `http://localhost:8080` のまま（テストの設定の値ではない）。レビューの指摘 Y1（混ざるのでは）は、こうして確かめて当たらなかった |
+| テストのクラスパス | `useTestClasspath` で足されるのはテストの**依存**（H2）だけで、テストのクラスと設定（`target/test-classes`）は入らない。テストの `@TestConfiguration`（止まった時計など）や `src/test/resources/application.properties` は通しの認可サーバに効かない | 確かめた：起動の記録（`org.springframework.context.annotation` を DEBUG）で、部品の探索の候補は `target/classes` から16件出て、`test-classes` からは1件も出ない（テストの外では除外が効かない `PasskeyVerificationTest.Clocks` も出ない）。レビューの指摘 Y1（混ざるのでは）は、こうして確かめて当たらなかった |
 
 手元で流すとき（8080・9000・9100・18081 が空いていること。起動から終わりまで20秒ほど）：
 ```bash
-./mvnw -B -ntp -DskipTests test-compile   # 認可サーバはテストのクラスパスで動くので、先にコンパイルしておく
+./mvnw -B -ntp -DskipTests test-compile   # 起動を速めるため（無くても spring-boot:run がコンパイルするが、初回は起動の待ち時間を超えうる）
 (cd test-spa && npm ci) && cd e2e && npm ci && npx playwright install chromium && npx playwright test
 ```
+
+手元で起動に失敗したときは、画面には「起動できなかった」としか出ない。認可サーバとテスト用 RP の出力は `e2e/logs/` にある。
 
 確かめたこと（v0.3）：
 - 2件とも通る（手元で約20秒。サーバーの起動を含む）
 - わざと破って確かめた：パスワードのログインで自前の `User` を返す（§3 の不具合を戻す）／既定のチェーンの CORS を外す／SPA のトークンの置き場所を既定（sessionStorage）に戻す／テスト用 RP のログアウトを認可サーバに知らせないものにする／SPA のクライアントの同意を求めない（`requireAuthorizationConsent(false)`）／SPA で `console.error` を出す → どれも通しが落ちる
-- 同意の画面が必ず出ること、ブラウザの捕まえていない例外と `console.error` が無いこと、最後まで SPA の `#error` が出ないことを見る（レビューの指摘 Y2 案A）
+- 同意の画面が必ず出ること、ブラウザの捕まえていない例外と `console.error` が無いこと（レビューの指摘 Y2 案A）、ログインの戻り2回と最後の入口で SPA の `#error` が出ないことを見る（ログアウトの戻りでは見ない。2周目の指摘 Y3 案B）

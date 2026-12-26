@@ -47,6 +47,7 @@ python3 .claude/hooks/harness_events.py reviewer target/harness/review/report.md
 
 - 🔴 は直して 1. からやり直す
 - 🟡 は PR 説明の「判断を仰ぎたい点」に書く（直すなら直す）
+- 動かして確かめられる指摘（「起動するとこうなるはず」など）は、直す前に確かめる。当たらなければ、確かめ方と結果を docs に残し、outcome を `false-positive` にする
 
 ## 3. docs の同期
 
