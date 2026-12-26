@@ -3,6 +3,7 @@ import { DEMO_USER_PASSWORD } from "../playwright.config.js";
 
 export const ISSUER = "http://localhost:8080";
 export const ACR_PASSWORD = "urn:oasis:names:tc:SAML:2.0:ac:classes:Password";
+export const ACR_PASSKEY = "urn:oasis:names:tc:SAML:2.0:ac:classes:PublicKey";
 
 /**
  * 認可サーバのログイン画面でパスワードを入れ、同意の画面で全部の scope に同意する。
@@ -24,6 +25,28 @@ async function consent(page) {
     await box.check();
   }
   await submit.click();
+}
+
+/**
+ * Chromium の仮想の認証器を付ける（WebAuthn の CDP。この page だけに効く）。
+ * 端末の中の認証器（internal）・発見可能な資格情報・UV あり・利用者の操作は自動で済ませる。
+ */
+export async function addVirtualAuthenticator(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return {
+    credentials: async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials,
+  };
 }
 
 /** 捕まえていない例外と console.error を集める（最後に空であることを見る）。 */

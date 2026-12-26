@@ -107,7 +107,9 @@
                 });
 
                 if (response.ok) {
-                    window.location.href = '/'; // Redirect on success
+                    // サーバが返す戻り先（RP から来たときは、元の認可の要求）へ進む。このサーバの外を指していたら使わない
+                    const result = await response.json().catch(() => ({}));
+                    window.location.href = sameOriginOrHome(result.redirectUrl);
                 } else {
                     messageDiv.textContent = "Login failed.";
                     messageDiv.style.color = "red";
@@ -117,6 +119,18 @@
                 messageDiv.textContent = "Error: " + e.message;
                 messageDiv.style.color = "red";
             }
+        }
+
+        function sameOriginOrHome(url) {
+            try {
+                const target = new URL(url, window.location.origin);
+                if (target.origin === window.location.origin) {
+                    return target.href;
+                }
+            } catch (e) {
+                // 読めなければトップへ
+            }
+            return '/';
         }
 
         function base64UrlToBuffer(base64url) {
