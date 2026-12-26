@@ -4,7 +4,7 @@
 # The auth rule sensors (AuthRulesTest / CanaryRulesTest / RfcConformanceRulesTest, docs/harness.md §3.1) run as part of verify.
 # The local test RP (test-rp/, a separate Maven project; docs/test-rp.md) is built and tested next,
 # then the browser-only test RP (test-spa/, Node.js; docs/test-rp.md §5),
-# then the end-to-end run in a real browser over the server and both test RPs (e2e/, Playwright; docs/test-rp.md §6).
+# then the end-to-end run in a real browser over the server and both test RPs, passkeys included (e2e/, Playwright; docs/test-rp.md §6).
 # The harness hooks themselves (.claude/hooks/tests) are tested right after.
 # Every run also uploads the harness events (findings + the CI result; a red push to main is "main-red")
 # as the artifact harness-events (docs/harness.md §2).
@@ -64,7 +64,7 @@ jobs:
           npm test
           npm run build
 
-      # 実ブラウザでの通し（e2e/・docs/test-rp.md §6）。認可サーバ（H2）・テスト用 RP・SPA を起動し、ログインからログアウトまでを Chromium で通す
+      # 実ブラウザでの通し（e2e/・docs/test-rp.md §6）。認可サーバ（H2）・テスト用 RP・SPA を起動し、ログインからログアウトまでと、パスキーの登録とログイン（仮想の認証器）を Chromium で通す
       - name: End-to-end in a real browser
         id: e2e
         if: success() || failure()
