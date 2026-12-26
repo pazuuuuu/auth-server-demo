@@ -14,7 +14,7 @@ description: auth-server-demo で PR を作る直前に回すチェック。全�
 ./mvnw -B -ntp -f test-rp/pom.xml clean verify   # 手元のテスト用 RP（docs/test-rp.md）。規約テストと Stop フックの外なので、ここと CI で流す
 (cd test-spa && npm ci && npm test && npm run build)   # ブラウザだけで動くテスト用 RP（docs/test-rp.md §5）。同じく規約テストと Stop フックの外
 (cd e2e && npm ci && npx playwright install chromium && npx playwright test)   # 実ブラウザでの通し（docs/test-rp.md §6）。8080・9000・9100・18081 を空けておく。20秒ほど
-python3 -m unittest discover -s .claude/hooks/tests   # フック（.claude/hooks/）そのもののテスト。数秒
+python3 -m unittest discover -s .claude/hooks/tests   # フック（.claude/hooks/）そのもののテスト。数秒。変異のカナリアの一覧が今のコードに合っているかも見る
 python3 .claude/hooks/harness_events.py pre-pr   # 落ちて直したものを記録へ（直してやり直すたびに流す）
 ```
 
@@ -22,7 +22,9 @@ python3 .claude/hooks/harness_events.py pre-pr   # 落ちて直したものを�
 - 落ちたら直してから次へ。**テストを消す・`@Disabled` にする・`rules:allow` を理由なしで書く、で緑にしない**
 - 規約テストの違反は `target/surefire-reports/*RulesTest.txt` に直し方つきで出る
 - ルールを足した・変えたなら、`CanaryRulesTest` に「当たるべき見本」と「当たってはいけない見本」を足す（文書の規約＝`RfcConformanceRulesTest`・`DocsSyncRulesTest` は、そのクラスの中に見本を置く）
-- フック（`stop_sensors.py`・`harness_events.py`）を変えたなら、`.claude/hooks/tests/` に振る舞いのテストを足す
+- フック（`stop_sensors.py`・`harness_events.py`・`mutation_canaries.py`）を変えたなら、`.claude/hooks/tests/` に振る舞いのテストを足す
+- **守りの行（認証・認可・トークン・入力の確かめ）を足した・変えた、または「壊しても落ちない」と指摘されて直した**なら、その壊し方を変異のカナリアの一覧 `.claude/hooks/mutations.json` に足す（`find`＝壊す1か所・`replace`＝壊した形・`tests`＝捕まえるテスト。`docs/harness.md` §7.22）。足した分は `python3 .claude/hooks/mutation_canaries.py run --only <id>` で killed になることを見る（長いタイムアウトか背景で流し、終わったら `git status` で壊したまま残っていないかを見る）
+- コードを変えて一覧の `find` が見つからなくなったら（フックのテストが落ちる）、今の行に合わせて直す。守りの行が無くなったなら、守りが別の所に移ったかを確かめてから直す。**一覧から消して黙らせない**
 
 ## 2. 推論系センサー
 
