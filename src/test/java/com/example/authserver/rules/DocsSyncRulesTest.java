@@ -38,6 +38,11 @@ class DocsSyncRulesTest {
     private static final Pattern CI_STEPS = Pattern.compile("--steps \"([^\"]+)\"");
     /** docs の版（先頭の数行の最初の vN.M）。 */
     private static final Pattern DOC_VERSION = Pattern.compile("v(\\d+\\.\\d+)");
+    /**
+     * CLAUDE.md の版の要約（`vN.M＝要約`）。節を足した版の注記（`§7.11（v0.17）`）やライブラリの版（`v3.2`）は
+     * 「今の版」ではないので見ない（PR の reviewer 1周目 Y2 案A）。
+     */
+    private static final Pattern SUMMARY_VERSION = Pattern.compile("v(\\d+\\.\\d+)＝");
     /** 先頭から何行までを版の行とみなすか（`> 版 v0.26` や `v0.4（2026-…` の形）。 */
     private static final int HEADER_LINES = 6;
 
@@ -67,7 +72,13 @@ class DocsSyncRulesTest {
      */
     static void checkSteps(Path ci, String ciText, Path harness, String harnessText, Violations v) {
         Matcher m = CI_STEPS.matcher(ciText);
-        if (!m.find()) {
+        List<Integer> found = new ArrayList<Integer>();
+        List<String> groups = new ArrayList<String>();
+        while (m.find()) {
+            found.add(m.start());
+            groups.add(m.group(1));
+        }
+        if (groups.isEmpty()) {
             v.add(ci, 1, null, STEPS, "`--steps \"…\"` が見つからない（段ごとの結果を記録していない）",
                     "`harness_events.py ci --steps \"名前=${{ steps.<id>.outcome }},…\"` を記録の段に書く",
                     "docs/harness.md §4（failed_steps・PR #9 Y2 案A）");
@@ -75,32 +86,39 @@ class DocsSyncRulesTest {
         }
         String[] lines = harnessText.split("\n", -1);
         int row = -1;
+        boolean inSection2 = false;
         for (int i = 0; i < lines.length; i++) {
-            if (lines[i].startsWith("|") && lines[i].contains("harness-events") && lines[i].contains("failed_steps")) {
+            if (lines[i].startsWith("## ")) {
+                inSection2 = lines[i].startsWith("## 2.");   // §2「ハーネスの部品」の中だけを探す（§3.1 の規約の行を一覧とみなさない）
+            }
+            if (inSection2 && lines[i].startsWith("|") && lines[i].contains("harness-events") && lines[i].contains("failed_steps")) {
                 row = i;
                 break;
             }
         }
         if (row < 0) {
-            v.add(harness, 1, null, STEPS, "`harness-events` と `failed_steps` を説明する表の行が無い",
+            v.add(harness, 1, null, STEPS, "§2 に `harness-events` と `failed_steps` を説明する表の行が無い",
                     "§2 の表に、CI の事象アーティファクトの行（段の名前の一覧つき）を書く",
                     "docs/harness.md §2・§4");
             return;
         }
-        int ciLine = lineOf(ciText, m.start());
-        for (String step : m.group(1).split(",")) {
-            String name = step.split("=", 2)[0].trim();
-            if (!name.isEmpty() && !lines[row].contains("`" + name + "`")) {
-                v.add(harness, row + 1, lines[row], STEPS,
-                        "CI の段 `" + name + "`（" + ci + ":" + ciLine + "）が、`failed_steps` の段の一覧に無い",
-                        "この行の段の名前の一覧に `" + name + "` を足す（どの版で何の段を足したかも）",
-                        "docs/harness.md §4（failed_steps）。週次レポートの分析（§7.21）で reviewer が見つけていた形（PR #18）");
+        for (int k = 0; k < groups.size(); k++) {
+            int ciLine = lineOf(ciText, found.get(k));
+            for (String step : groups.get(k).split(",")) {
+                String name = step.split("=", 2)[0].trim();
+                if (!name.isEmpty() && !lines[row].contains("`" + name + "`")) {
+                    v.add(harness, row + 1, lines[row], STEPS,
+                            "CI の段 `" + name + "`（" + ci + ":" + ciLine + "）が、`failed_steps` の段の一覧に無い",
+                            "この行の段の名前の一覧に `" + name + "` を足す（どの版で何の段を足したかも）",
+                            "docs/harness.md §3.1（`docs/ci-steps`）・§4（failed_steps）・§7.21。reviewer が見つけていた形（PR #18）");
+                }
             }
         }
     }
 
     /**
-     * CLAUDE.md で `` `docs/X.md` `` の後に書いた版（同じ行の最初の vN.M）が、その docs の先頭の版と同じこと。
+     * CLAUDE.md で `` `docs/X.md` `` の後に書いた版の要約（同じ行の最初の `vN.M＝`）が、その docs の先頭の版と同じこと。
+     * 同じ docs を指す行が何行あっても、すべての行を見る。
      * docs の版を上げて CLAUDE.md の要約を直し忘れると、CLAUDE.md を読むエージェントが古い版を前提にする。
      */
     static void checkVersions(Path claude, String claudeText, Map<String, String> docs, Violations v) {
@@ -116,12 +134,12 @@ class DocsSyncRulesTest {
                 if (at < 0) {
                     continue;
                 }
-                Matcher m = DOC_VERSION.matcher(lines[i].substring(at + ref.length()));
+                Matcher m = SUMMARY_VERSION.matcher(lines[i].substring(at + ref.length()));
                 if (m.find() && !m.group(1).equals(actual)) {
                     v.add(claude, i + 1, lines[i], VERSION,
-                            ref + " の版が v" + m.group(1) + " と書いてあるが、本文は v" + actual,
-                            "CLAUDE.md の版を v" + actual + " にし、要約にその版で変わったことを足す",
-                            "CLAUDE.md「設計・判断の記録」。週次レポートの分析（docs/harness.md §7.21）で reviewer が見つけていた形（PR #4・#22・#23）");
+                            ref + " の版の要約が v" + m.group(1) + " と書いてあるが、" + doc.getKey() + " の先頭の版は v" + actual,
+                            "どちらが正しいかを確かめて合わせる（docs の版を上げ忘れたなら docs の先頭を、CLAUDE.md の直し忘れなら要約の版と中身を直す）",
+                            "docs/harness.md §3.1（`docs/version-sync`）・§7.21。reviewer が見つけていた形（PR #4）");
                 }
             }
         }
@@ -155,7 +173,8 @@ class DocsSyncRulesTest {
     // ---- カナリア（見本。記録しない） ----
 
     private static final String CI_SAMPLE = "      - run: python3 x.py ci --steps \"verify=${{ a }},e2e=${{ b }}\"\n";
-    private static final String HARNESS_ROW = "| CI の事象アーティファクト `harness-events` | 落ちた段 `failed_steps`（`verify`・`e2e`） |\n";
+    private static final String ROW = "| CI の事象アーティファクト `harness-events` | 落ちた段 `failed_steps`（`verify`・`e2e`） |\n";
+    private static final String HARNESS_ROW = "## 2. 部品\n\n" + ROW + "\n## 3. 規約\n";
 
     private static List<String> stepHits(String ci, String harness) {
         Violations v = new Violations("DocsSyncRulesTest", false);
@@ -186,25 +205,43 @@ class DocsSyncRulesTest {
     @Test
     void 段の記録や段の一覧の行が無ければ当たる() {
         assertThat(stepHits("run: python3 x.py ci --status ok\n", HARNESS_ROW)).containsExactly(STEPS);
-        assertThat(stepHits(CI_SAMPLE, "| ほかの行 | `verify`・`e2e` |\n")).containsExactly(STEPS);
+        assertThat(stepHits(CI_SAMPLE, "## 2. 部品\n\n| ほかの行 | `verify`・`e2e` |\n")).containsExactly(STEPS);
+        // §2 の外（§3.1 の規約の行など）にある行は、段の一覧とみなさない
+        assertThat(stepHits(CI_SAMPLE, "## 2. 部品\n\n## 3. 規約\n\n" + ROW)).containsExactly(STEPS);
+    }
+
+    @Test
+    void 記録の段が2か所あれば両方見る() {
+        String two = CI_SAMPLE + "      - run: python3 x.py ci --steps \"verify=${{ c }},hooks=${{ d }}\"\n";
+        assertThat(stepHits(two, HARNESS_ROW)).containsExactly(STEPS);
+        assertThat(stepHits(two, HARNESS_ROW.replace("`e2e`）", "`e2e`・`hooks`）"))).isEmpty();
     }
 
     @Test
     void 版がそろっていれば当たらない() {
         assertThat(versionHits("- `docs/x.md` — 中身（v0.4＝要約）\n", "# X\n\nv0.4（2026-12-26）\n")).isEmpty();
+        // 最初の `vN.M＝` を取る（後ろの過去の版の話に引っぱられない）
+        assertThat(versionHits("- `docs/x.md`（v0.4＝今。v0.3＝前）\n", "# X\n\n> 版 v0.4\n")).isEmpty();
+        // 節の版の注記・ライブラリの版は要約ではない
+        assertThat(versionHits("- `docs/x.md` §7.11（v0.17）・oidc-client-ts v3.2\n", "# X\n\n> 版 v0.4\n")).isEmpty();
         assertThat(versionHits("- `docs/x.md` — 中身\n", "# X\n\n> 版 v0.4\n")).isEmpty();          // 版を書いていない行は見ない
-        assertThat(versionHits("- `docs/x.md`（v0.1）\n", "# X\n\n本文だけ\n")).isEmpty();          // 版の無い docs は見ない
-        assertThat(versionHits("- `docs/xy.md`（v0.1）\n", "# X\n\n> 版 v0.4\n")).isEmpty();         // 別の docs
+        assertThat(versionHits("- `docs/x.md`（v0.1＝要約）\n", "# X\n\n本文だけ\n")).isEmpty();          // 版の無い docs は見ない
+        assertThat(versionHits("- `docs/xy.md`（v0.1＝要約）\n", "# X\n\n> 版 v0.4\n")).isEmpty();         // 別の docs
         // 先頭の数行に版が無い docs は、本文の途中の vN.M を版とみなさない
-        assertThat(versionHits("- `docs/x.md`（v0.1）\n", "# X\n\n" + "本文\n".repeat(10) + "v0.9 の話\n")).isEmpty();
+        assertThat(versionHits("- `docs/x.md`（v0.1＝要約）\n", "# X\n\n" + "本文\n".repeat(10) + "v0.9 の話\n")).isEmpty();
     }
 
     @Test
     void 版が食い違えば当たる() {
         assertThat(versionHits("全体像は `docs/x.md`（v0.3＝要約）。\n", "# X\n\n> 版 v0.4（新しい）／← v0.3\n"))
                 .containsExactly(VERSION);
+        // 同じ docs を指す行が何行あっても全部見る（最初の行は版なし・2行目が食い違う）
+        assertThat(versionHits("- `docs/x.md` — 中身\n全体像は `docs/x.md`（v0.3＝要約）。\n", "# X\n\n> 版 v0.4\n"))
+                .containsExactly(VERSION);
+        // 参照の後ろの最初の要約を取る（後ろの要約に合っていても、最初が食い違えば当たる）
+        assertThat(versionHits("- `docs/x.md`（v0.3＝要約）・v0.4＝別\n", "# X\n\n> 版 v0.4\n")).containsExactly(VERSION);
         // 本文の版は先頭の版（下の履歴の v0.9 に引っぱられない）
-        assertThat(versionHits("`docs/x.md`（v0.9）\n", "# X\n\n> 版 v0.4\n\n" + "本文\n".repeat(10) + "v0.9 の話\n"))
+        assertThat(versionHits("`docs/x.md`（v0.9＝要約）\n", "# X\n\n> 版 v0.4\n\n" + "本文\n".repeat(10) + "v0.9 の話\n"))
                 .containsExactly(VERSION);
     }
 

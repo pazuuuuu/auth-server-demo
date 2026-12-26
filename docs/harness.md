@@ -70,8 +70,8 @@
 | `config/management-exposure` | （v0.6）既定・`dev` 以外の properties で、actuator の公開は `health`・`prometheus` だけ。health の `show-details`・`show-components` は `never` | env・beans・heapdump 等から資格情報や内部情報が出る（`docs/SLO.md` §6.1） | 0 | プロパティ |
 | `config/management-port` | （v0.6）既定の `application.properties` に `management.server.port` を書く（actuator を利用者向けのポートに出さない）。実行時も、管理用ポートが無い・同じなら起動しない（`MetricsConfig`） | 同上 | 0 | プロパティ（ファイル単位） |
 | `web/frame-options-disable` | （v0.11）`X-Frame-Options`（`headers`・`frameOptions`）を外さない。`headers` 全体を外す・`defaultsDisabled()` も同じ（`defaultsDisabled()` の後で `frameOptions` を足し直すなら `rules:allow` と理由）。同じサイトの枠だけ許すなら `sameOrigin()` | RFC 6749 §10.13（ログイン・同意の画面のクリックジャッキング） | 0 | 文字列 |
-| `docs/ci-steps` | （v0.27）CI の記録の段（`harness_events.py ci --steps "名前=…"`）の名前が、§2 の `harness-events` の行の段の一覧に `` `名前` `` で書かれている | 段を足したのに docs に書き忘れると、レポートの `failed_steps` の名前をたどれない（§7.21。PR #18 で reviewer が見つけた形） | 0 | 文書（`DocsSyncRulesTest`） |
-| `docs/version-sync` | （v0.27）CLAUDE.md で `` `docs/X.md` `` の後に書いた版（同じ行の最初の vN.M）が、その docs の先頭の版と同じ | docs の版を上げて CLAUDE.md を直し忘れると、CLAUDE.md を読むエージェントが古い版を前提にする（§7.21。PR #4 で reviewer が見つけた形） | 0 | 文書（`DocsSyncRulesTest`。Stop フックは docs だけの変更では流れないので、`/pre-pr` と CI で捕まえる） |
+| `docs/ci-steps` | （v0.27）CI の記録の段（`harness_events.py ci --steps "名前=…"`。何か所あっても全部）の名前が、§2 の中の `harness-events` と `failed_steps` を含む表の行に `` `名前` `` で書かれている。（限界）行のどこかにあれば通るので、段でない `` `build` `` などと同じ名前の段は見分けない。docs にあって CI から消えた段は見ない | 段を足したのに docs に書き忘れると、レポートの `failed_steps` の名前をたどれない（§7.21。PR #18 で reviewer が見つけた形） | 0 | 文書（`DocsSyncRulesTest`。Stop フックは `src/`・`pom.xml` の変更でしか流れないので、ci.yml・docs だけの変更は `/pre-pr` と CI で捕まえる） |
+| `docs/version-sync` | （v0.27）CLAUDE.md で `` `docs/X.md` `` の後に書いた版の要約（同じ行の最初の `vN.M＝`）が、その docs の先頭の数行の版と同じ。同じ docs を指す行は全部見る。節の版の注記（`§7.11（v0.17）`）・ライブラリの版は要約ではないので見ない。直し方は「どちらが正しいかを確かめて合わせる」（docs の版の上げ忘れもありうる） | docs の版を上げて CLAUDE.md を直し忘れると、CLAUDE.md を読むエージェントが古い版を前提にする（§7.21。PR #4 で reviewer が見つけた形） | 0 | 文書（`DocsSyncRulesTest`。Stop フックは docs だけの変更では流れないので、`/pre-pr` と CI で捕まえる） |
 | `docs/rfc-trace` | （v0.11）`docs/rfc-conformance.md` の対応表の各行が、実在して止められていない（`@Disabled` でない）テスト（`クラス名#メソッド名`）か規約のルールID を指す。「テスト」「規約」の行に読めない参照を書かない。扱いが「未」「対象外」なら理由を書く。行の数は `MIN_ROWS` と一致させる（減ったら落ちる。増えたら `MIN_ROWS` を上げさせる＝ラチェット）。`@Test` の無いメソッド・クラスに `@Disabled` も止めたテストとみなす。「未」「対象外」の理由に書いた経路（`oauth2/authorize` 等）は規約とみなさない | 「RFC に沿っている」と書いた根拠が、テストの改名・削除で黙って消えないように（§7.7） | 0 | 文書（`RfcConformanceRulesTest`。名前が `*RulesTest` なので Stop フックでも流れる） |
 | `deps/cve-2026-47841` | （v0.22）Spring Security が CVE-2026-47841 の対象の版（6.4.0〜6.4.18・6.5.0〜6.5.11・7.0.0〜7.0.6・7.1.0）のあいだは、その前提を作らない：`src/main/java` で UV を必須（`UserVerificationRequirement.REQUIRED`）にしない・`pom.xml` に Spring Session を入れない・クラスパスにも Spring Session を置かない（推移的な依存）。版は実行時の `SpringSecurityCoreVersion` で見るので、直った版に上げると自然に当たらなくなる | 分散セッションと UV の必須が揃うと、端末を手にした人が UV（PIN・生体）を素通りできる（§7.16） | 0 | 文字列＋実行時の版 |
 | `arch/layer` | `web` → `service` → `data` の向きを守る（`data` が `web` を見ない等） | 層の分離 | 0 | ArchUnit 候補 |
@@ -587,13 +587,14 @@ CVE-2026-47841（[Spring のアドバイザリ](https://spring.io/security/cve-2
 | CI の段の名前が docs の段の一覧にある | PR #18 の 1953f0c で `rp` が無いことを捕まえた（reviewer の指摘と同じ） | 規約 `docs/ci-steps` にした |
 | CLAUDE.md の docs の版が本文の版と同じ | PR #4 の 79017d4 で harness.md の版の食い違い（v0.3 と v0.4）を捕まえた。PR #22・#23 の指摘（版の要約の**中身**）は捕まえない | 規約 `docs/version-sync` にした。中身は `/pre-pr` §3 の確かめに足した |
 | 設定の環境変数が `.env.example`・README にある | PR #16・#17 のどのコミットでも0件。指摘（🔴4件）は名前の有無ではなく、説明の中身（起動が止まる条件・変えたときの影響）だった | 規約にしない。`/pre-pr` §3 の確かめに足した |
-| 変異テスト（PIT 1.31.1・pitest-junit5-plugin 1.2.3）で「壊してもテストが落ちない」を見つける（`review/test-mutation`・`review/test-negative` の29件） | PR #16 の be8da6a で、reviewer が見つけた「`requireValidIssuer` の呼び出しを消しても落ちない」を、PIT は **KILLED**（`AuthorizationCodeFlowTest` が落とした）と出した。同じ1行を手で消して全テストを流すと、186件すべて通った＝**PIT が落ちていないものを落ちたと数えた**。原因は分かっていない（Spring のテストの文脈と PIT の組み合わせとみている）。1回に1分以上かかる（2クラスで75秒） | 今は入れない。原因を時間を区切って調べる（次の作業。利用者判断の順番） |
+| 変異テスト（PIT 1.31.1・pitest-junit5-plugin 1.2.3）で「壊してもテストが落ちない」を見つける（`review/test-mutation`・`review/test-negative` の29件） | PR #16 の be8da6a で、reviewer が見つけた「`requireValidIssuer` の呼び出しを消しても落ちない」を、PIT の結果と、手で壊した結果が**食い違った**。PIT：変異「removed call to `requireValidIssuer`」（206行目）を KILLED とし、落としたテストを `AuthorizationCodeFlowTest#code_verifierが無ければ交換しない` とした（`AuthorizationServerConfig` の変異45件はすべて KILLED）。手：同じ1行を消して `./mvnw test` を流すと、186件すべて通った。原因は分かっていない（候補：Spring のテストの文脈の使い回しと PIT の組み合わせ・PIT がテストの基盤の失敗を KILLED に数えた・手で試した条件の違い）。1回に1分以上かかる（2クラスで75秒） | 今は入れない。原因を時間を区切って調べる（次の作業。利用者判断の順番） |
 
 docs のずれ（28件）のうち、字面で捕まえられたのは2件だけ。残りは説明の中身の誤り・不足で、reviewer の段で捕まえるのが合っている。93% という数字は、すぐには大きく下がらない見込み。
 
 **`review/other`（38件）を分けた**：何の観点にも当たらなかった指摘の中で、まとまった2つを観点にした。`review/db-portability`（H2 と PostgreSQL の違い。PR #11・#23 の3件）と `review/harness-input`（ハーネスに外から入る値の扱い。PR #12・#21 の5件）。次の週次レポートから、§5 の誤検知の表でこの2つが別に数えられる。
 
-- わざと破って確かめた：CLAUDE.md の harness.md の版を v0.25 に戻す／§2 の段の一覧から `e2e` を消す → `DocsSyncRulesTest` が落ちる。規約の側を、名前を `` `名前` `` でなく地の文でも通す形にする／版を先頭の数行でなく全文から読む → 見本のテストが落ちる
+- わざと破って確かめた：CLAUDE.md の harness.md の版を v0.25 に戻す／§2 の段の一覧から `e2e` を消す → `DocsSyncRulesTest` が落ちる。規約の側を次のように壊す → 見本のテストが落ちる：名前を `` `名前` `` でなく地の文でも通す／版を先頭の数行でなく全文から読む／同じ docs を指す最初の行で抜ける／`＝` の無い vN.M も要約とみなす／最後の要約を取る／§2 の外の行も段の一覧とみなす／`--steps` を1か所だけ見る
+- reviewer の1周目（🔴1・🟡5）で直したこと：違反メッセージの根拠をたどれる節にした／版の要約を `vN.M＝` の形だけにし、直し方を「どちらが正しいかを確かめて合わせる」にした（節の版の注記を今の版に書き換えさせない）／段の一覧を §2 の中だけで探し、`--steps` を全部見る／PIT の記録を事実の形にした／センサーの列挙に `DocsSyncRulesTest` を足した
 - 残り：
   - 変異テストの原因の調べ（上）
   - 定期の分析（§8.5）。手で数回回してから形を決める
