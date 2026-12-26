@@ -105,7 +105,30 @@ test("パスキーのログインで、サーバの応答の戻り先がこの�
     expect(body.authenticated).toBe(true);
     await route.fulfill({ response, json: { ...body, redirectUrl: "https://attacker.example/steal" } });
   });
+  // 守りが壊れても外へは出ない（名前を引く前に止める）
+  await page.route("https://attacker.example/**", (route) => route.abort());
   await page.goto(`${ISSUER}/login`);
   await page.click("text=Sign in with Passkey");
   await expect(page).toHaveURL(`${ISSUER}/`);
+});
+
+test("パスキーのログインの戻り先の守り：このサーバの外・読めない値はトップ、このサーバのパスはそのまま", async ({ page }) => {
+  await page.goto(`${ISSUER}/login`);
+  const cases = [
+    ["https://attacker.example/steal", "/"],
+    ["//attacker.example/steal", "/"],
+    ["/\\attacker.example/steal", "/"],
+    ["javascript:alert(1)", "/"],
+    ["data:text/html,hi", "/"],
+    [" https://attacker.example", "/"],
+    ["\t//attacker.example", "/"],
+    ["http://localhost:9999/", "/"],
+    [undefined, "/"],
+    [null, "/"],
+    [42, "/"],
+    ["/oauth2/authorize?client_id=x&continue", `${ISSUER}/oauth2/authorize?client_id=x&continue`],
+    [`${ISSUER}/oauth2/authorize?x=1`, `${ISSUER}/oauth2/authorize?x=1`],
+  ];
+  const results = await page.evaluate((inputs) => inputs.map((url) => window.sameOriginOrHome(url)), cases.map(([url]) => url));
+  expect(results).toEqual(cases.map(([, expected]) => expected));
 });

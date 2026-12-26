@@ -122,6 +122,9 @@
         }
 
         function sameOriginOrHome(url) {
+            if (typeof url !== 'string') {
+                return '/';
+            }
             try {
                 const target = new URL(url, window.location.origin);
                 if (target.origin === window.location.origin) {
