@@ -5,7 +5,8 @@
 # The local test RP (test-rp/, a separate Maven project; docs/test-rp.md) is built and tested next,
 # then the browser-only test RP (test-spa/, Node.js; docs/test-rp.md §5),
 # then the end-to-end run in a real browser over the server and both test RPs, passkeys included (e2e/, Playwright; docs/test-rp.md §6).
-# The harness hooks themselves (.claude/hooks/tests) are tested right after.
+# The harness hooks themselves (.claude/hooks/tests) are tested right after, including the check that the mutation
+# canary list (.claude/hooks/mutations.json) still matches the code; the canaries themselves run weekly (mutation-canaries.yml).
 # Every run also uploads the harness events (findings + the CI result; a red push to main is "main-red")
 # as the artifact harness-events (docs/harness.md §2).
 name: CI

@@ -1,0 +1,71 @@
+# Mutation canaries: once a week, break each guard listed in .claude/hooks/mutations.json in turn and run the tests
+# that should catch it (docs/harness.md §7.22). A mutant that survives means a guard lost its test: the run goes red.
+# The fast check that the list still matches the code runs on every PR (the harness hook tests in ci.yml).
+# Read-only: it changes files only in its own checkout and pushes nothing.
+name: Mutation canaries
+
+on:
+  schedule:
+    - cron: '37 21 * * 0'   # Sunday 21:37 UTC (Monday 06:37 JST), before the weekly harness report
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Comma-separated ids to run (empty = all)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-canaries
+  cancel-in-progress: false
+
+jobs:
+  canaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            test-spa/package-lock.json
+            e2e/package-lock.json
+
+      - name: Install the browser-only test RP and the end-to-end tools
+        run: |
+          (cd test-spa && npm ci)
+          (cd e2e && npm ci && npx playwright install --with-deps chromium)
+
+      - name: Run the mutation canaries
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if [ -n "$ONLY" ]; then
+            python3 .claude/hooks/mutation_canaries.py run --only "$ONLY"
+          else
+            python3 .claude/hooks/mutation_canaries.py run
+          fi
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-canaries
+          path: |
+            target/harness/mutations.json
+            e2e/test-results
+          retention-days: 30
+          if-no-files-found: ignore

@@ -1,0 +1,124 @@
+{
+  "mutations": [
+    {
+      "id": "issuer-checked-at-startup",
+      "file": "src/main/java/com/example/authserver/config/AuthorizationServerConfig.java",
+      "find": "        requireValidIssuer(issuer, allowHttpLoopback);\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "OidcClientRegistrationTest",
+      "why": "issuer の形（https・小文字・パスなし等）を起動時に確かめないと、トークンの iss が壊れた値で出る",
+      "from": "PR #16 reviewer（呼び出しを消しても落ちない）"
+    },
+    {
+      "id": "issuer-https-only",
+      "file": "src/main/java/com/example/authserver/config/AuthorizationServerConfig.java",
+      "find": "        if (\"https\".equals(uri.getScheme())) {\n",
+      "replace": "        if (true) {\n",
+      "runner": "maven",
+      "tests": "OidcClientRegistrationTest",
+      "why": "issuer は https だけ（http は手元の loopback だけ）",
+      "from": "PR #16 reviewer（http の確かめが落ちない）"
+    },
+    {
+      "id": "issuer-http-only-loopback",
+      "file": "src/main/java/com/example/authserver/config/AuthorizationServerConfig.java",
+      "find": "if (allowHttpLoopback && loopback && \"http\".equals(uri.getScheme())) {",
+      "replace": "if (allowHttpLoopback && \"http\".equals(uri.getScheme())) {",
+      "runner": "maven",
+      "tests": "OidcClientRegistrationTest",
+      "why": "http を許すのは localhost・127.0.0.1・[::1] だけ",
+      "from": "PR #16 reviewer"
+    },
+    {
+      "id": "reauth-rejects-disabled-user",
+      "file": "src/main/java/com/example/authserver/web/ReauthenticateController.java",
+      "find": "return user.isEnabled() && passwordEncoder.matches(password, user.getPassword());",
+      "replace": "return passwordEncoder.matches(password, user.getPassword());",
+      "runner": "maven",
+      "tests": "ReauthenticationTest",
+      "why": "止めた利用者は、パスワードが合っていても本人の確かめ直しを通さない",
+      "from": "PR #22 reviewer（isEnabled の分岐が落ちない）"
+    },
+    {
+      "id": "amr-passkey",
+      "file": "src/main/java/com/example/authserver/config/SecurityConstants.java",
+      "find": "AMR_PASSKEY = List.of(\"pop\", \"user\");",
+      "replace": "AMR_PASSKEY = List.of(\"pwd\");",
+      "runner": "maven",
+      "tests": "RfcConformanceTest",
+      "why": "パスキーでのログインは amr に pop・user を出す（RFC 8176）",
+      "from": "PR #29 の手での確かめ"
+    },
+    {
+      "id": "migration-keeps-client-credentials",
+      "file": "src/main/java/com/example/authserver/data/InternalUserIdMigration.java",
+      "find": "String userAuthorizations = byUsername + \" AND authorization_grant_type <> 'client_credentials'\";",
+      "replace": "String userAuthorizations = byUsername;",
+      "runner": "maven",
+      "tests": "InternalUserIdTest",
+      "why": "内部 ID への移し替えで、クライアントの認可（client_credentials）を消さない",
+      "from": "PR #23 reviewer（消す条件が落ちない）"
+    },
+    {
+      "id": "reset-token-one-time",
+      "file": "src/main/java/com/example/authserver/service/PasswordResetTokenService.java",
+      "find": "if (username == null || !tokenRepository.consume(hash(token), Instant.now())) {",
+      "replace": "if (username == null) {",
+      "runner": "maven",
+      "tests": "PasswordResetFlowTest",
+      "why": "パスワード再設定のトークンは一回限り",
+      "from": "review/reset-token"
+    },
+    {
+      "id": "refresh-reuse-revokes",
+      "file": "src/main/java/com/example/authserver/service/RefreshTokenReuseDetectingAuthorizationService.java",
+      "find": ".ifPresent(reused -> revoke(reused.getId(), reused.getRegisteredClientId()));",
+      "replace": ".ifPresent(reused -> { });",
+      "runner": "maven",
+      "tests": "AuthorizationCodeFlowTest",
+      "why": "捨てたリフレッシュトークンが使い回されたら、その認可を丸ごと失効させる",
+      "from": "CLAUDE.md の OAuth の規約"
+    },
+    {
+      "id": "cors-preflight-chain",
+      "file": "src/main/java/com/example/authserver/config/SecurityConfig.java",
+      "find": "            // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）\n            .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))\n",
+      "replace": "            // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）\n",
+      "runner": "maven",
+      "tests": "BrowserClientCorsTest",
+      "why": "SPA のトークンの窓口への事前確認（OPTIONS）に CORS で答える",
+      "from": "PR #28 の手での確かめ"
+    },
+    {
+      "id": "login-redirect-same-origin",
+      "file": "src/main/resources/templates/login.html",
+      "find": "                if (target.origin === window.location.origin) {\n",
+      "replace": "                if (true) {\n",
+      "runner": "e2e",
+      "tests": "tests/test-rp.spec.js",
+      "why": "パスキーでログインした後に戻る先は、同じ origin だけ（外へ飛ばさない）",
+      "from": "PR #29 の手での確かめ"
+    },
+    {
+      "id": "login-redirect-needs-string",
+      "file": "src/main/resources/templates/login.html",
+      "find": "            if (typeof url !== 'string') {\n",
+      "replace": "            if (false) {\n",
+      "runner": "e2e",
+      "tests": "tests/test-rp.spec.js",
+      "why": "戻る先が文字列でなければトップへ",
+      "from": "PR #29 の手での確かめ"
+    },
+    {
+      "id": "spa-tokens-in-memory",
+      "file": "test-spa/src/config.js",
+      "find": "userStore: new WebStorageStateStore({ store: new InMemoryWebStorage() }),",
+      "replace": "userStore: new WebStorageStateStore({ store: window.sessionStorage }),",
+      "runner": "spa",
+      "tests": "test/config.test.js",
+      "why": "SPA はトークンをメモリだけに置く（sessionStorage・localStorage に置かない）",
+      "from": "PR #28 の手での確かめ"
+    }
+  ]
+}
