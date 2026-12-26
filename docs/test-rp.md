@@ -117,6 +117,8 @@ v0.3（2026-12-26。v0.1＝サーバー側でトークンを持つ RP `test-rp/`
 | 規約テスト・Stop フック | `e2e/` も見張らない。テストは `/pre-pr` と CI で流す | §1 の `test-rp/` と同じ理由 |
 | テストのクラスパス | `useTestClasspath` で足されるのはテストの**依存**（H2）だけで、テストのクラスと設定（`target/test-classes`）は入らない。テストの `@TestConfiguration`（止まった時計など）や `src/test/resources/application.properties` は通しの認可サーバに効かない | 確かめた：起動の記録（`org.springframework.context.annotation` を DEBUG）で、部品の探索の候補は `target/classes` から16件出て、`test-classes` からは1件も出ない（テストの外では除外が効かない `PasskeyVerificationTest.Clocks` も出ない）。レビューの指摘 Y1（混ざるのでは）は、こうして確かめて当たらなかった |
 
+レビューの指摘（1周目 Y2〜Y4・2周目 Y1〜Y3）は、どれも推奨の案で直した（**2026-12-26 利用者判断：すべて推奨の案**。比べた案は PR #28 の説明。落ちたときのログを公開の成果物に残すこと＝1周目 Y3 案A も含む）。
+
 手元で流すとき（8080・9000・9100・18081 が空いていること。起動から終わりまで20秒ほど）：
 ```bash
 ./mvnw -B -ntp -DskipTests test-compile   # 起動を速めるため（無くても spring-boot:run がコンパイルするが、初回は起動の待ち時間を超えうる）
