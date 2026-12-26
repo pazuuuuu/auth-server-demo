@@ -53,6 +53,8 @@ python3 .claude/hooks/harness_events.py reviewer target/harness/review/report.md
 
 - [ ] 規約を足した・変えたなら `docs/harness.md` §3 と `CLAUDE.md` を直した
 - [ ] 環境変数を足したなら `.env.example`（名前とダミー値だけ）と README を直した
+- [ ] 環境変数・設定の説明に、**起動が止まる条件と、変えたときの影響**（例：ホストを変えると登録済みのパスキーが使えなくなる）を書いた（`.env.example`・README。週次レポートの分析で🔴が4件出ていた形＝`docs/harness.md` §7.21）
+- [ ] docs の版を上げたなら、`CLAUDE.md` の版の要約に**その版で変わったこと**を足した（版の数字の一致は規約 `docs/version-sync` が見る。中身は見ない）
 - [ ] 判断してもらった内容を `docs/harness.md` か `CLAUDE.md` に残した
 
 ## 3.5 ガイドとセンサーの見直し（毎回。2026-12-19 利用者判断）

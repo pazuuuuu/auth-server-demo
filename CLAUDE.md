@@ -29,12 +29,12 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 
 ## ハーネス（ガイドとセンサー）
 
-全体像・判断の理由は `docs/harness.md`（v0.26＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA・パスキーの検証の異常系テストと `amr`・チャットでの指摘の口 `human`・パスキーを登録する前の再認証・パスキーのログインのセッションの扱い・変わらない内部 ID と `sub`・パスキーのログインでも無効な利用者を通さない・Boot 3.5.16 と CVE-2026-47841 の見張りと DPoP を使わないこと（§7.16 の DPoP も案A）・パスキーを消せるのは本人だけ（§7.17 も案A）・パスキーの登録の検証で落とした応答は 400（§7.18）・実ブラウザでの通しを CI の段 `e2e` に（§7.19）・パスキーの通しとパスキーでログインすると RP に戻らなかった不具合（§7.20）。Q1〜Q3 とも案A・§7.14 の D1〜D4 とも案A）。
+全体像・判断の理由は `docs/harness.md`（v0.27＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA・パスキーの検証の異常系テストと `amr`・チャットでの指摘の口 `human`・パスキーを登録する前の再認証・パスキーのログインのセッションの扱い・変わらない内部 ID と `sub`・パスキーのログインでも無効な利用者を通さない・Boot 3.5.16 と CVE-2026-47841 の見張りと DPoP を使わないこと（§7.16 の DPoP も案A）・パスキーを消せるのは本人だけ（§7.17 も案A）・パスキーの登録の検証で落とした応答は 400（§7.18）・実ブラウザでの通しを CI の段 `e2e` に（§7.19）・パスキーの通しとパスキーでログインすると RP に戻らなかった不具合（§7.20）・週次レポートの最初の分析と、規約 `docs/ci-steps`・`docs/version-sync`・reviewer の観点 `review/db-portability`・`review/harness-input`（§7.21）。Q1〜Q3 とも案A・§7.14 の D1〜D4 とも案A）。
 
 | | 計算系（決定的・速い） | 推論系（LLM の判断） |
 |---|---|---|
 | **ガイド** | `.claude/settings.json` のフック | 本ファイル・`docs/harness.md`・`/pre-pr` スキル |
-| **センサー** | 規約テスト `AuthRulesTest`・カナリア `CanaryRulesTest`・対応表のチェック `RfcConformanceRulesTest`・`./mvnw verify` の全テスト・フックのテスト `.claude/hooks/tests/`・**CI**（PR と main への push） | `harness-reviewer` サブエージェント（読み取り専用） |
+| **センサー** | 規約テスト `AuthRulesTest`・カナリア `CanaryRulesTest`・対応表のチェック `RfcConformanceRulesTest`・docs の食い違いのチェック `DocsSyncRulesTest`（CI の段の名前・CLAUDE.md の docs の版）・`./mvnw verify` の全テスト・フックのテスト `.claude/hooks/tests/`・**CI**（PR と main への push） | `harness-reviewer` サブエージェント（読み取り専用） |
 
 - **Stop フック**：`src/`・`pom.xml` に未コミットの変更か main に無いコミットがあると、ターンを終える前に `./mvnw test -Dtest=*RulesTest` を流す。落ちたら**違反と直し方が返ってくるので、そのまま直す**。止めるのは2回まで
 - **チャットで利用者に指摘・訂正されたら**、その場で `python3 .claude/hooks/harness_events.py human --rule <ID> --note <1行の要約>` で記録する（不具合・取り違え・決めていない仕様・ガイドの穴。ルールID が当たらなければ `gap/<名前>`。**利用者の言葉は写さず要約**。作業ブランチが無ければ次のブランチで、要約に元の PR 番号を書く。reviewer と同じ指摘なら同じルールID と `--file`。`docs/harness.md` §7.12）
