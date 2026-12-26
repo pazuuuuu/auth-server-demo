@@ -13,6 +13,7 @@ description: auth-server-demo で PR を作る直前に回すチェック。全�
 ./mvnw -B -ntp clean verify
 ./mvnw -B -ntp -f test-rp/pom.xml clean verify   # 手元のテスト用 RP（docs/test-rp.md）。規約テストと Stop フックの外なので、ここと CI で流す
 (cd test-spa && npm ci && npm test && npm run build)   # ブラウザだけで動くテスト用 RP（docs/test-rp.md §5）。同じく規約テストと Stop フックの外
+(cd e2e && npm ci && npx playwright install chromium && npx playwright test)   # 実ブラウザでの通し（docs/test-rp.md §6）。8080・9000・9100・18081 を空けておく。20秒ほど
 python3 -m unittest discover -s .claude/hooks/tests   # フック（.claude/hooks/）そのもののテスト。数秒
 python3 .claude/hooks/harness_events.py pre-pr   # 落ちて直したものを記録へ（直してやり直すたびに流す）
 ```
@@ -30,7 +31,7 @@ python3 .claude/hooks/harness_events.py pre-pr   # 落ちて直したものを�
 ```bash
 R=target/harness/review; rm -rf $R; mkdir -p $R/base
 git fetch -q origin main
-git diff origin/main...HEAD -- . ':!test-spa/package-lock.json' > $R/branch.diff   # ロックファイルは長いだけなので除く（依存は package.json で見る）
+git diff origin/main...HEAD -- . ':!test-spa/package-lock.json' ':!e2e/package-lock.json' > $R/branch.diff   # ロックファイルは長いだけなので除く（依存は package.json で見る）
 git diff HEAD > $R/uncommitted.diff
 git status --short > $R/status.txt
 git log --format='%h %s' origin/main..HEAD > $R/log.txt
@@ -46,6 +47,7 @@ python3 .claude/hooks/harness_events.py reviewer target/harness/review/report.md
 
 - 🔴 は直して 1. からやり直す
 - 🟡 は PR 説明の「判断を仰ぎたい点」に書く（直すなら直す）
+- 動かして確かめられる指摘（「起動するとこうなるはず」など）は、直す前に確かめる。当たらなければ、確かめ方と結果を docs に残し、outcome を `false-positive` にする
 
 ## 3. docs の同期
 
