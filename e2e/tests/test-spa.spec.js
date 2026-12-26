@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ACR_PASSWORD, ISSUER, cell, expectNoTokenOnPage, signInAtAuthServer } from "./helpers.js";
+import { ACR_PASSWORD, ISSUER, cell, collectBrowserErrors, expectNoTokenOnPage, signInAtAuthServer } from "./helpers.js";
 
 const SPA = "http://127.0.0.1:9100";
 
@@ -8,8 +8,7 @@ const storage = (page) => page.evaluate(() => JSON.stringify({ ...window.session
 
 // ブラウザだけで動くテスト用 RP（test-spa/・公開クライアント spa-client。トークンはメモリだけ）
 test("SPA：ログインして claim が出て、トークンはブラウザに保存されず、ログアウトすると認可サーバからも抜ける", async ({ page }) => {
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  const errors = collectBrowserErrors(page);
 
   await test.step("ログイン", async () => {
     await page.goto(`${SPA}/`);
@@ -41,6 +40,7 @@ test("SPA：ログインして claim が出て、トークンはブラウザに�
     await expect(page.locator("#anonymous")).toBeVisible();
     await page.click("#login");
     await expect(page.locator("#signed-in")).toBeVisible();
+    await expect(page.locator("#error")).toBeHidden();
     await expect(page).toHaveURL(`${SPA}/`);
   });
 
@@ -57,5 +57,7 @@ test("SPA：ログインして claim が出て、トークンはブラウザに�
     await expect(page.locator("#password")).toBeVisible();
   });
 
+  await page.goto(`${SPA}/`);
+  await expect(page.locator("#error")).toBeHidden();
   expect(errors).toEqual([]);
 });

@@ -105,6 +105,7 @@ jobs:
             test-rp/target/surefire-reports/
             e2e/playwright-report/
             e2e/test-results/
+            e2e/logs/
           retention-days: 7
 
   # SLO のルール（docs/SLO.md §6）：定義（monitoring/sloth/authserver.yml）と生成物（monitoring/prometheus/slo-rules.yml）の食い違い、

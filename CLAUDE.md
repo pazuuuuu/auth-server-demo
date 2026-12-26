@@ -24,7 +24,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 | フレームワーク | Spring Boot 3.5・Spring Security・Spring Authorization Server・Thymeleaf | |
 | DB | PostgreSQL（Supabase）。テストは H2（`src/test/resources/application.properties`） | 資格情報は環境変数（`.env.example`）。**`.env` はコミットしない**。表は `schema.sql` で作り、Hibernate は `validate` だけ |
 | プロファイル | 既定＝本番向け／`dev`＝DEBUG ログ・デモ利用者・再設定リンクをログに出す | 開発向けの設定は `application-dev.properties` へ（既定に置くと `config/prod-defaults` で落ちる） |
-| ビルド | Maven Wrapper（`./mvnw verify`）。テスト用 RP は `./mvnw -f test-rp/pom.xml verify`、SPA は `test-spa/` で `npm ci && npm test && npm run build`（Node.js 22） | CI も同じコマンド |
+| ビルド | Maven Wrapper（`./mvnw verify`）。テスト用 RP は `./mvnw -f test-rp/pom.xml verify`、SPA は `test-spa/` で `npm ci && npm test && npm run build`（Node.js 22）。実ブラウザの通しは `e2e/` で `npm ci && npx playwright test`（`test-spa/` の `npm ci` の後。`docs/test-rp.md` §6） | CI も同じコマンド |
 | 計測 | Actuator・Micrometer（Prometheus）・Sloth・promtool | `/actuator/prometheus` は管理用ポート（8081）だけ。外に出さない。SLO のルールは生成物（`monitoring/`）で、CI の `slo-rules` ジョブが食い違いを落とす |
 
 ## ハーネス（ガイドとセンサー）

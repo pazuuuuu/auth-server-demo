@@ -21,22 +21,23 @@ export default defineConfig({
   // 上から順に起動する（テスト用 RP は起動のときに認可サーバのディスカバリを読むので、認可サーバが先）
   webServer: [
     {
-      command: "../scripts/run-local.sh",
+      // 出力は logs/ に（CI で落ちたときの成果物 test-reports に入る。通しのためだけの捨ての環境の DEBUG ログ）
+      command: "mkdir -p logs && exec ../scripts/run-local.sh > logs/authserver.log 2>&1",
       url: "http://localhost:8080/.well-known/openid-configuration",
       env: { DEMO_USER_PASSWORD, OIDC_CLIENT_SECRET, MANAGEMENT_PORT: "18081" },
       timeout: 180_000,
       reuseExistingServer: false,
       stdout: "ignore",
-      stderr: "pipe",
+      stderr: "ignore",
     },
     {
-      command: "../mvnw -B -ntp -q -f ../test-rp/pom.xml spring-boot:run",
+      command: "mkdir -p logs && exec ../mvnw -B -ntp -q -f ../test-rp/pom.xml spring-boot:run > logs/test-rp.log 2>&1",
       url: "http://127.0.0.1:9000/",
       env: { OIDC_CLIENT_SECRET },
       timeout: 180_000,
       reuseExistingServer: false,
       stdout: "ignore",
-      stderr: "pipe",
+      stderr: "ignore",
     },
     {
       command: "npm --prefix ../test-spa run dev",
