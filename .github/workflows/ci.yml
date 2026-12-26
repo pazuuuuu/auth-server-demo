@@ -1,7 +1,7 @@
 # CI: build and test on every pull request and every push to main.
 # Tests run against an in-memory H2 database (src/test/resources/application.properties),
 # so no Supabase credentials or secrets are needed here.
-# The auth rule sensors (AuthRulesTest / CanaryRulesTest / RfcConformanceRulesTest, docs/harness.md §3.1) run as part of verify.
+# The auth rule sensors (AuthRulesTest / CanaryRulesTest / RfcConformanceRulesTest / DocsSyncRulesTest, docs/harness.md §3.1) run as part of verify.
 # The local test RP (test-rp/, a separate Maven project; docs/test-rp.md) is built and tested next,
 # then the browser-only test RP (test-spa/, Node.js; docs/test-rp.md §5),
 # then the end-to-end run in a real browser over the server and both test RPs, passkeys included (e2e/, Playwright; docs/test-rp.md §6).
