@@ -10,11 +10,13 @@ PIT（変異テストの道具）は、Spring のテストが起動状態を使�
 
   mutation_canaries.py check
       一覧の形と、各 find がそのファイルにちょうど1回あること、spa・e2e のテストのファイルがあることを確かめる
-      （速い。フックのテストからも呼ぶ＝CI と /pre-pr。Stop フックは見ない）。
+      （速い。フックのテストからも呼ぶ＝CI と /pre-pr。Stop フックは見ない）。前の実行が壊したまま止まった分が
+      残っていれば先に戻す（戻せなければ exit 2）。別の実行が流れている間は何もせず exit 2。
   mutation_canaries.py run [--only id1,id2] [--runner maven|spa|e2e]
       壊さずに一度流して通ることを確かめ（基準）、1件ずつ壊して流す。結果を target/harness/mutations.json と、
       GITHUB_STEP_SUMMARY があればそこへ書く。すべて killed なら exit 0、survived・invalid が1件でもあれば exit 1、
-      基準が落ちた・一覧が誤っている・知らない id を指した・前の実行が壊したまま残っているなら exit 2。
+      基準が落ちた・一覧が誤っている・知らない id を指した・前の実行が壊したまま残っている・別の実行が流れているなら exit 2。
+      同時に2つは流さない（ロック .git/harness-mutation-lock。持ち主のプロセスが生きていれば、後から来た方が止まる）。
       週1回の .github/workflows/mutation-canaries.yml と、手元での確かめに使う。手元では長いタイムアウトか背景で流す
       （e2e の件は1件で1分近い）。
 
@@ -26,14 +28,20 @@ PIT（変異テストの道具）は、Spring のテストが起動状態を使�
          spa・e2e は、壊し方が JavaScript の書き間違いでも、ファイルの中の別のテストの揺らぎでも「落ちた」になる。
          壊し方は動く形で書き、ファイルは check で実在を確かめる。
 
-途中で止まったとき：壊す前に、元の中身を .git/harness-mutation-in-progress.json に書く（mvn clean で消えない）。
-SIGTERM・SIGHUP も例外に変えて元に戻す。それでも残っていたら（SIGKILL 等）、次の check・run が、ファイルがまだ
-壊した形なら元に戻し、そうでなければ止まって知らせる。テストの1回にはタイムアウト（TIMEOUT 秒）を付ける。
+途中で止まったとき：壊す前に、元の中身を .git/harness-mutation-in-progress.json に書く（mvn clean で消えない。
+git が使えなければ target/ に置くので、そのときは mvn clean で消える）。テストが落ちても、例外・Ctrl-C でも finally で、
+SIGTERM・SIGHUP は例外に変えて、元に戻す。壊す・戻す書き込みの間はシグナルを待たせ、書き込みは一時ファイルから
+置き換える（途中で止まっても、ファイルは元か壊した形のどちらか）。それでも残っていたら（SIGKILL 等）、次の check・run が、
+ファイルがまだ壊した形なら元に戻し、そうでなければ止まって知らせる。テストの1回にはタイムアウト（TIMEOUT 秒）を付け、
+時間切れ・中断のときはテストのプロセスをグループごと止める（e2e のサーバが固定のポートに残ると、次の件が偽の killed になる）。
 """
+import contextlib
 import json
 import os
 import re
+import shutil
 import signal
+import tempfile
 import subprocess
 import sys
 import time
@@ -45,7 +53,8 @@ RESULT = os.path.join(ROOT, "target", "harness", "mutations.json")
 RUNNERS = ("maven", "spa", "e2e")
 FIELDS = ("id", "file", "find", "replace", "runner", "tests", "why", "from")
 ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-TIMEOUT = 900
+TIMEOUT = 300
+SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 DIRS = {"spa": "test-spa", "e2e": "e2e"}
 
 
@@ -60,8 +69,29 @@ def read_text(path):
 
 
 def write_text(path, text):
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+    """一時ファイルに書いてから置き換える（途中で止まっても、元か新しい中身のどちらかが残る）。権限は元のまま。"""
+    d = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".mutation-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        if os.path.exists(path):
+            shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+@contextlib.contextmanager
+def signals_held():
+    """この間に来た SIGTERM・SIGHUP は、抜けてから届く（壊す・戻すの書き込みを途中で止めない）。"""
+    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
 
 
 def tests_of(m):
@@ -178,31 +208,114 @@ def judge(m, code, output, reports):
     return "killed", "テストが落ちた（exit {0}）".format(code)
 
 
+def run_group(cmd, cwd, timeout=None):
+    """cmd を新しいプロセスグループで流し、(終了コード, 出力) を返す。時間切れなら終了コードは None。
+    時間切れ・中断のときは、孫（playwright の webServer 等）までグループごと止める。"""
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        return p.returncode, out or ""
+    except subprocess.TimeoutExpired:
+        stop_group(p)
+        out, _ = p.communicate()
+        return None, out or ""
+    except BaseException:
+        stop_group(p)
+        raise
+
+
+def group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def stop_group(p, grace=30, term_grace=10):
+    """グループに SIGINT（Ctrl-C と同じ）を送り、グループ全体が終わるまで待つ。playwright は SIGINT で自分の webServer を
+    止める（SIGTERM では止めずに終わり、webServer は別のグループにいるので残る＝手元で確かめた）。待っても残れば
+    SIGTERM、それでも残れば SIGKILL。"""
+    for sig, wait in ((signal.SIGINT, grace), (signal.SIGTERM, term_grace)):
+        try:
+            os.killpg(p.pid, sig)
+        except ProcessLookupError:
+            return
+        end = time.time() + wait
+        while time.time() < end:
+            if p.poll() is not None and not group_alive(p.pid):
+                return
+            time.sleep(0.2)
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def execute(m):
     if m["runner"] == "maven":
         clear_surefire()
     cmd, cwd = command(m)
-    try:
-        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT)
-    except subprocess.TimeoutExpired as e:
-        out = e.output.decode("utf-8", "replace") if isinstance(e.output, bytes) else (e.output or "")
-        return None, out, (0, 0)
-    reports = surefire_failures() if m["runner"] == "maven" else (0, 0)
-    return p.returncode, p.stdout or "", reports
+    code, out = run_group(cmd, cwd, TIMEOUT)
+    reports = surefire_failures() if m["runner"] == "maven" and code is not None else (0, 0)
+    return code, out, reports
 
 
 # ---- 壊したまま残さない ----
 
-def marker_path(root=ROOT):
-    """途中の印の置き場所。mvn clean で消えない .git の下（無ければ target/）。"""
+def state_dir(root=ROOT):
+    """印とロックの置き場所。mvn clean で消えない .git の下（worktree ごと。無ければ target/harness/）。"""
     try:
         r = subprocess.run(["git", "-C", root, "rev-parse", "--absolute-git-dir"], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, text=True)
         if r.returncode == 0 and r.stdout.strip():
-            return os.path.join(r.stdout.strip(), "harness-mutation-in-progress.json")
+            return r.stdout.strip()
     except OSError:
         pass
-    return os.path.join(root, "target", "harness", "mutation-in-progress.json")
+    return os.path.join(root, "target", "harness")
+
+
+def marker_path(root=ROOT):
+    return os.path.join(state_dir(root), "harness-mutation-in-progress.json")
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def holder(lock):
+    """ロックを持っていて、まだ生きているプロセスの pid。いなければ None。"""
+    try:
+        pid = int(read_text(lock).strip())
+    except (OSError, ValueError):
+        return None
+    return pid if pid != os.getpid() and alive(pid) else None
+
+
+def acquire(lock):
+    """ロックを取る。別の生きている実行が持っていれば、その pid を返す（取れていない）。取れたら None。"""
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            other = holder(lock)
+            if other:
+                return other
+            os.remove(lock)          # 持ち主はもういない（SIGKILL 等）。取り直す
+            continue
+        with os.fdopen(fd, "w") as f:
+            f.write(str(os.getpid()))
+        return None
+    return -1
 
 
 def mutate(m, root=ROOT, marker=None):
@@ -272,19 +385,27 @@ def baseline(selected, run=execute):
     return failed
 
 
-def run_all(selected, run=execute, root=ROOT, marker=None):
+def run_all(selected, run=execute, root=ROOT, marker=None, result=None):
     results = []
     for m in selected:
         start = time.time()
-        original = mutate(m, root, marker)
+        original = None
         try:
+            with signals_held():
+                original = mutate(m, root, marker)
             code, output, reports = run(m)
         finally:
-            restore(m, original, root, marker)
+            if original is not None:
+                with signals_held():
+                    restore(m, original, root, marker)
         status, detail = judge(m, code, output, reports)
         results.append({"id": m["id"], "status": status, "detail": detail, "runner": m["runner"],
                         "tests": m["tests"], "file": m["file"], "seconds": round(time.time() - start)})
         print("[mutation] {0:<9} {1}（{2}・{3} 秒）".format(status, m["id"], detail, results[-1]["seconds"]), flush=True)
+        if result:   # 1件ごとに書く（途中で切れても、そこまでの結果が残る）
+            os.makedirs(os.path.dirname(result), exist_ok=True)
+            with open(result, "w", encoding="utf-8") as f:
+                json.dump(results, f, ensure_ascii=False, indent=1)
     return results
 
 
@@ -309,11 +430,24 @@ def arg(argv, name):
     return None
 
 
-def main(argv, run=execute, data=None, root=ROOT, marker=None, result=RESULT, env=None):
+def main(argv, run=execute, data=None, root=ROOT, marker=None, result=RESULT, env=None, lock=None):
     env = os.environ if env is None else env
     if not argv or argv[0] not in ("check", "run"):
         print(__doc__)
         return 2
+    lock = lock or os.path.join(state_dir(root), "harness-mutation-lock")
+    other = acquire(lock)
+    if other:
+        print("[mutation] 別の実行（pid {0}）が流れている。終わってから流す（同時に流すと、壊した形を取り違える）".format(other))
+        return 2
+    try:
+        return locked(argv, run, data, root, marker, result, env)
+    finally:
+        if os.path.exists(lock) and read_text(lock).strip() == str(os.getpid()):
+            os.remove(lock)
+
+
+def locked(argv, run, data, root, marker, result, env):
     restored, stuck = recover(root, marker)
     if restored:
         print("[mutation] 前の実行が壊したまま止まっていたファイルを元に戻した")
@@ -351,15 +485,12 @@ def main(argv, run=execute, data=None, root=ROOT, marker=None, result=RESULT, en
         for f in failed:
             print("  - " + f)
         return 2
-    previous = {s: signal.signal(s, on_signal) for s in (signal.SIGTERM, signal.SIGHUP)}
+    previous = {s: signal.signal(s, on_signal) for s in SIGNALS}
     try:
-        results = run_all(selected, run, root, marker)
+        results = run_all(selected, run, root, marker, result)
     finally:
         for s, h in previous.items():
             signal.signal(s, h)
-    os.makedirs(os.path.dirname(result), exist_ok=True)
-    with open(result, "w", encoding="utf-8") as f:
-        json.dump(results, f, ensure_ascii=False, indent=1)
     text = summary(results)
     print(text)
     if env.get("GITHUB_STEP_SUMMARY"):

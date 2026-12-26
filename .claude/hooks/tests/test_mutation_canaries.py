@@ -2,13 +2,14 @@
 
 守ること：一覧の誤り（find が無い・2回ある・壊していない・知らない runner）を見逃さない／テストが通ったら survived、
 落ちたら killed、コンパイルが通らない・テストが流れないなら invalid と分ける／壊したファイルは、テストが落ちても例外でも
-必ず元に戻す（SIGTERM でも。止まったまま残れば次の実行が戻す）／終了コード（killed だけ 0・survived と invalid 1・
+必ず元に戻す（SIGTERM・SIGHUP でも。止まったまま残れば次の実行が戻す）／同時に2つ流さない（ロック）／時間切れでは孫のプロセスまで止める／終了コード（killed だけ 0・survived と invalid 1・
 基準の失敗と知らない id 2）／spa・e2e のテストの指定の誤りを check で捕まえる／本物の一覧（.claude/hooks/mutations.json）は今のコードに合っている。
 （ここだけは中の関数を呼ぶ：本物の ./mvnw を変異ごとに流すと遅いので、流す所を差し替える）
 """
 import os
 import json
 import shutil
+import subprocess
 import signal
 import sys
 import tempfile
@@ -37,6 +38,7 @@ class MutationCanariesTest(unittest.TestCase):
         with open(os.path.join(self.root, "test-spa", "test", "a.test.js"), "w", encoding="utf-8") as f:
             f.write("test\n")
         self.marker = os.path.join(self.root, "in-progress.json")
+        self.lock = os.path.join(self.root, "lock")
         self.result = os.path.join(self.root, "out", "result.json")
 
     def problems(self, *mutations):
@@ -138,7 +140,7 @@ class MutationCanariesTest(unittest.TestCase):
     def main(self, argv, run, mutations=None):
         summary = os.path.join(self.root, "summary.md")
         code = mc.main(argv, run, {"mutations": mutations or [entry()]}, self.root, self.marker, self.result,
-                       {"GITHUB_STEP_SUMMARY": summary})
+                       {"GITHUB_STEP_SUMMARY": summary}, self.lock)
         text = open(summary, encoding="utf-8").read() if os.path.exists(summary) else ""
         return code, text
 
@@ -175,38 +177,115 @@ class MutationCanariesTest(unittest.TestCase):
         code, _ = self.main(["run", "--only", "b"], run, [entry(), entry(id="b")])
         self.assertEqual((code, seen), (0, ["baseline-maven", "b"]))
 
-    def test_SIGTERMでも元に戻す(self):
+    def test_SIGTERMとSIGHUPでも元に戻す(self):
+        before = self.read()
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig):
+                def run(m):
+                    if m["id"].startswith("baseline-"):
+                        return 0, "", (1, 0)
+                    os.kill(os.getpid(), sig)
+                    time.sleep(1)
+                    return 1, "", (1, 1)
+
+                with self.assertRaises(mc.Stopped):
+                    self.main(["run"], run)
+                self.assertEqual(self.read(), before)
+                self.assertFalse(os.path.exists(self.marker))
+                self.assertFalse(os.path.exists(self.lock))                       # ロックも外す
+                self.assertIsNot(signal.getsignal(sig), mc.on_signal)            # ハンドラは元に戻す
+
+    def test_Ctrl_Cでも元に戻す(self):
         before = self.read()
 
         def run(m):
-            if m["id"].startswith("baseline-"):
-                return 0, "", (1, 0)
-            os.kill(os.getpid(), signal.SIGTERM)
-            time.sleep(1)
-            return 1, "", (1, 1)
+            raise KeyboardInterrupt()
 
-        with self.assertRaises(mc.Stopped):
-            self.main(["run"], run)
+        with self.assertRaises(KeyboardInterrupt):
+            mc.run_all([entry()], run, self.root, self.marker)
+        self.assertEqual(self.read(), before)
+
+    def test_壊す書き込みの間に来たシグナルは書き終えてから届き_元に戻る(self):
+        before = self.read()
+        real = mc.mutate
+
+        def mutate_then_signal(m, root, marker):
+            original = real(m, root, marker)
+            os.kill(os.getpid(), signal.SIGTERM)    # 待たされている（signals_held の中）
+            return original
+
+        previous = signal.signal(signal.SIGTERM, mc.on_signal)
+        mc.mutate = mutate_then_signal
+        try:
+            with self.assertRaises(mc.Stopped):
+                mc.run_all([entry()], lambda m: self.fail("テストまで進まない"), self.root, self.marker)
+        finally:
+            mc.mutate = real
+            signal.signal(signal.SIGTERM, previous)
         self.assertEqual(self.read(), before)
         self.assertFalse(os.path.exists(self.marker))
-        self.assertIsNot(signal.getsignal(signal.SIGTERM), mc.on_signal)   # ハンドラは元に戻す
 
-    def test_壊したまま止まっていれば次の実行が戻す(self):
-        before = self.read()
-        mc.mutate(entry(), self.root, self.marker)               # 戻す前に止まった（SIGKILL など）
-        self.assertNotEqual(self.read(), before)
-        code, _ = self.main(["check"], self.passes_unmutated(True))
-        self.assertEqual((code, self.read()), (0, before))
-        self.assertFalse(os.path.exists(self.marker))
+    def test_書き込みは置き換えで_権限を変えない(self):
+        path = os.path.join(self.root, "A.java")
+        os.chmod(path, 0o640)
+        mc.write_text(path, "x\n")
+        self.assertEqual((oct(os.stat(path).st_mode & 0o777), open(path).read()), ("0o640", "x\n"))
+        self.assertEqual([n for n in os.listdir(self.root) if n.startswith(".mutation-")], [])
 
-    def test_壊したあとに変わっていれば戻さずに止まる(self):
-        mc.mutate(entry(), self.root, self.marker)
-        with open(os.path.join(self.root, "A.java"), "a", encoding="utf-8") as f:
-            f.write("// 人が足した\n")
-        changed = self.read()
-        code, _ = self.main(["check"], self.passes_unmutated(True))
-        self.assertEqual((code, self.read()), (2, changed))
+    def test_別の実行が流れている間は何もしない(self):
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(other.kill)
+        with open(self.lock, "w") as f:
+            f.write(str(other.pid))
+        mc.mutate(entry(), self.root, self.marker)               # 相手が壊している最中
+        mutated = self.read()
+        self.assertEqual(self.main(["check"], self.passes_unmutated(True))[0], 2)
+        self.assertEqual(self.main(["run"], self.passes_unmutated(True))[0], 2)
+        self.assertEqual(self.read(), mutated)                    # 相手の壊した形を戻さない
         self.assertTrue(os.path.exists(self.marker))
+        self.assertEqual(open(self.lock).read(), str(other.pid))  # 相手のロックを消さない
+
+    def test_持ち主のいないロックは取り直す(self):
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        with open(self.lock, "w") as f:
+            f.write(str(dead.pid))
+        self.assertEqual(self.main(["run"], self.passes_unmutated(True))[0], 0)
+        self.assertFalse(os.path.exists(self.lock))
+
+    def grandchild(self, ignore):
+        """子が孫を起こし、孫の pid をファイルに書いて待つコマンド。孫は出力の管を持ったまま60秒眠る。"""
+        pidfile = os.path.join(self.root, "grandchild.pid")
+        child = ("import signal,subprocess,sys,time\n"
+                 "g = subprocess.Popen([sys.executable, '-c', {0!r}])\n"
+                 "open({1!r}, 'w').write(str(g.pid))\n"
+                 "g.wait()\n").format(
+            ("import signal,time\n" + "".join("signal.signal(signal.{0}, signal.SIG_IGN)\n".format(n) for n in ignore)
+             + "time.sleep(60)\n"), pidfile)
+        return [sys.executable, "-c", child], pidfile
+
+    def test_時間切れでは孫のプロセスまで止める(self):
+        # SIGINT で止まる孫／SIGINT を無視する孫（SIGTERM で止まる）／どちらも無視する孫（最後の SIGKILL で止まる）
+        for ignore in ((), ("SIGINT",), ("SIGINT", "SIGTERM")):
+            with self.subTest(ignore=ignore):
+                cmd, pidfile = self.grandchild(ignore)
+                real = mc.stop_group
+                mc.stop_group = lambda p: real(p, 30 if not ignore else 2, 2)
+                try:
+                    start = time.time()
+                    code, _ = mc.run_group(cmd, self.root, timeout=2)
+                finally:
+                    mc.stop_group = real
+                self.assertIsNone(code)
+                # 孫が出力の管を持ったまま残ると、ここで孫が終わる（60秒）まで待つ
+                self.assertLess(time.time() - start, 25)
+                grandchild = int(open(pidfile).read())
+                for _ in range(50):
+                    if not mc.alive(grandchild):
+                        break
+                    time.sleep(0.1)
+                self.assertFalse(mc.alive(grandchild))
+        self.assertEqual(mc.run_group([sys.executable, "-c", "raise SystemExit(3)"], self.root, timeout=5)[0], 3)
 
     def test_本物の一覧は今のコードに合っている(self):
         self.assertEqual(mc.problems(mc.load()), [])
