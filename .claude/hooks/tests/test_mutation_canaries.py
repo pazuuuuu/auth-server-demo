@@ -2,13 +2,17 @@
 
 守ること：一覧の誤り（find が無い・2回ある・壊していない・知らない runner）を見逃さない／テストが通ったら survived、
 落ちたら killed、コンパイルが通らない・テストが流れないなら invalid と分ける／壊したファイルは、テストが落ちても例外でも
-必ず元に戻す／本物の一覧（.claude/hooks/mutations.json）は今のコードに合っている。
+必ず元に戻す（SIGTERM でも。止まったまま残れば次の実行が戻す）／終了コード（killed だけ 0・survived と invalid 1・
+基準の失敗と知らない id 2）／spa・e2e のテストの指定の誤りを check で捕まえる／本物の一覧（.claude/hooks/mutations.json）は今のコードに合っている。
 （ここだけは中の関数を呼ぶ：本物の ./mvnw を変異ごとに流すと遅いので、流す所を差し替える）
 """
 import os
+import json
 import shutil
+import signal
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -29,6 +33,11 @@ class MutationCanariesTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         with open(os.path.join(self.root, "A.java"), "w", encoding="utf-8") as f:
             f.write("class A {\n    void a() {\n        if (ok) {\n        }\n    }\n}\n")
+        os.makedirs(os.path.join(self.root, "test-spa", "test"))
+        with open(os.path.join(self.root, "test-spa", "test", "a.test.js"), "w", encoding="utf-8") as f:
+            f.write("test\n")
+        self.marker = os.path.join(self.root, "in-progress.json")
+        self.result = os.path.join(self.root, "out", "result.json")
 
     def problems(self, *mutations):
         return mc.problems({"mutations": list(mutations)}, self.root)
@@ -76,7 +85,7 @@ class MutationCanariesTest(unittest.TestCase):
             seen.append(self.read())
             return 1, "", (3, 1)
 
-        results = mc.run_all([entry()], fake, self.root)
+        results = mc.run_all([entry()], fake, self.root, self.marker)
         self.assertIn("if (true) {", seen[0])
         self.assertEqual(self.read(), before)
         self.assertEqual(results[0]["status"], "killed")
@@ -85,8 +94,9 @@ class MutationCanariesTest(unittest.TestCase):
             raise RuntimeError("流せない")
 
         with self.assertRaises(RuntimeError):
-            mc.run_all([entry()], boom, self.root)
+            mc.run_all([entry()], boom, self.root, self.marker)
         self.assertEqual(self.read(), before)
+        self.assertFalse(os.path.exists(self.marker))
 
     def test_基準は壊さずにrunnerごとに1回流し_落ちたものを返す(self):
         calls = []
@@ -95,9 +105,10 @@ class MutationCanariesTest(unittest.TestCase):
             calls.append((m["runner"], m["tests"]))
             return (1, "", (2, 1)) if m["runner"] == "spa" else (0, "", (4, 0))
 
-        failed = mc.baseline([entry(tests="ATest"), entry(id="b", tests="BTest,ATest"), entry(id="c", runner="spa", tests="t/a.js")], fake)
-        self.assertEqual(calls, [("maven", "ATest,BTest"), ("spa", "t/a.js")])
-        self.assertEqual(failed, ["spa: t/a.js"])
+        failed = mc.baseline([entry(tests="ATest"), entry(id="b", tests="BTest,ATest"), entry(id="c", runner="spa", tests="t/a.js t/b.js")], fake)
+        self.assertEqual(calls, [("maven", "ATest,BTest"), ("spa", "t/a.js t/b.js")])
+        self.assertEqual(len(failed), 1)
+        self.assertTrue(failed[0].startswith("spa: t/a.js t/b.js"))
 
     def test_まとめはsurvivedとinvalidを目立たせる(self):
         text = mc.summary([{"id": "a", "status": "killed", "detail": "x", "tests": "T", "seconds": 1},
@@ -105,6 +116,97 @@ class MutationCanariesTest(unittest.TestCase):
         self.assertIn("❌ survived", text)
         self.assertIn("2 件中 1 件が捕まった", text)
         self.assertIn("一覧の方を消して黙らせない", text)
+
+    def test_spaとe2eのテストの指定の誤りは誤り(self):
+        self.assertEqual(self.problems(entry(runner="spa", tests="test/a.test.js")), [])
+        self.assertIn("空白で区切る", self.problems(entry(runner="spa", tests="test/a.test.js,test/a.test.js"))[0])
+        self.assertIn("ファイルが無い", self.problems(entry(runner="spa", tests="test/a.test.js test/b.test.js"))[0])
+        self.assertEqual(mc.tests_of(entry(runner="spa", tests=" test/a.js  test/b.js ")), ["test/a.js", "test/b.js"])
+        self.assertEqual(mc.tests_of(entry(tests="ATest, BTest")), ["ATest", "BTest"])
+
+    def test_時間切れはinvalid(self):
+        self.assertEqual(mc.judge(entry(), None, "", (0, 0))[0], "invalid")
+
+    def test_改行を変えずに戻す(self):
+        path = os.path.join(self.root, "A.java")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write("class A {\r\n        if (ok) {\r\n}\r\n")
+        mc.run_all([entry()], lambda m: (1, "", (1, 1)), self.root, self.marker)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"class A {\r\n        if (ok) {\r\n}\r\n")
+
+    def main(self, argv, run, mutations=None):
+        summary = os.path.join(self.root, "summary.md")
+        code = mc.main(argv, run, {"mutations": mutations or [entry()]}, self.root, self.marker, self.result,
+                       {"GITHUB_STEP_SUMMARY": summary})
+        text = open(summary, encoding="utf-8").read() if os.path.exists(summary) else ""
+        return code, text
+
+    @staticmethod
+    def passes_unmutated(killed):
+        """壊していなければ通り、壊していれば killed（または survived）を返す偽の実行。"""
+        def run(m):
+            if m["id"].startswith("baseline-"):
+                return 0, "", (3, 0)
+            return (1, "", (3, 1)) if killed else (0, "", (3, 0))
+        return run
+
+    def test_終了コード_すべてkilledなら0_survivedなら1(self):
+        code, text = self.main(["run"], self.passes_unmutated(True))
+        self.assertEqual((code, "1 件中 1 件が捕まった" in text), (0, True))
+        self.assertEqual(json.load(open(self.result, encoding="utf-8"))[0]["status"], "killed")
+        code, text = self.main(["run"], self.passes_unmutated(False))
+        self.assertEqual((code, "❌ survived" in text), (1, True))
+
+    def test_終了コード_基準の失敗と知らないidと一覧の誤りは2(self):
+        self.assertEqual(self.main(["run"], lambda m: (1, "", (3, 1)))[0], 2)                  # 壊す前に落ちる
+        self.assertEqual(self.main(["run", "--only", "guard,typo"], self.passes_unmutated(True))[0], 2)
+        self.assertEqual(self.main(["run"], self.passes_unmutated(True), [entry(find="if (ng) {")])[0], 2)
+        self.assertEqual(self.main(["check"], self.passes_unmutated(True), [entry(find="if (ng) {")])[0], 1)
+        self.assertEqual(self.main(["check"], self.passes_unmutated(True))[0], 0)
+
+    def test_onlyで絞る(self):
+        seen = []
+
+        def run(m):
+            seen.append(m["id"])
+            return (0, "", (1, 0)) if m["id"].startswith("baseline-") else (1, "", (1, 1))
+
+        code, _ = self.main(["run", "--only", "b"], run, [entry(), entry(id="b")])
+        self.assertEqual((code, seen), (0, ["baseline-maven", "b"]))
+
+    def test_SIGTERMでも元に戻す(self):
+        before = self.read()
+
+        def run(m):
+            if m["id"].startswith("baseline-"):
+                return 0, "", (1, 0)
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(1)
+            return 1, "", (1, 1)
+
+        with self.assertRaises(mc.Stopped):
+            self.main(["run"], run)
+        self.assertEqual(self.read(), before)
+        self.assertFalse(os.path.exists(self.marker))
+        self.assertIsNot(signal.getsignal(signal.SIGTERM), mc.on_signal)   # ハンドラは元に戻す
+
+    def test_壊したまま止まっていれば次の実行が戻す(self):
+        before = self.read()
+        mc.mutate(entry(), self.root, self.marker)               # 戻す前に止まった（SIGKILL など）
+        self.assertNotEqual(self.read(), before)
+        code, _ = self.main(["check"], self.passes_unmutated(True))
+        self.assertEqual((code, self.read()), (0, before))
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_壊したあとに変わっていれば戻さずに止まる(self):
+        mc.mutate(entry(), self.root, self.marker)
+        with open(os.path.join(self.root, "A.java"), "a", encoding="utf-8") as f:
+            f.write("// 人が足した\n")
+        changed = self.read()
+        code, _ = self.main(["check"], self.passes_unmutated(True))
+        self.assertEqual((code, self.read()), (2, changed))
+        self.assertTrue(os.path.exists(self.marker))
 
     def test_本物の一覧は今のコードに合っている(self):
         self.assertEqual(mc.problems(mc.load()), [])

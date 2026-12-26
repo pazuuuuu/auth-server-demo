@@ -39,7 +39,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 - **Stop フック**：`src/`・`pom.xml` に未コミットの変更か main に無いコミットがあると、ターンを終える前に `./mvnw test -Dtest=*RulesTest` を流す。落ちたら**違反と直し方が返ってくるので、そのまま直す**。止めるのは2回まで
 - **チャットで利用者に指摘・訂正されたら**、その場で `python3 .claude/hooks/harness_events.py human --rule <ID> --note <1行の要約>` で記録する（不具合・取り違え・決めていない仕様・ガイドの穴。ルールID が当たらなければ `gap/<名前>`。**利用者の言葉は写さず要約**。作業ブランチが無ければ次のブランチで、要約に元の PR 番号を書く。reviewer と同じ指摘なら同じルールID と `--file`。`docs/harness.md` §7.12）
 - **PR の前は `/pre-pr`**：`./mvnw verify` → `harness-reviewer` → docs の同期 → **ガイドとセンサーの見直し（毎回。足す・直す候補を PR 説明に書く）**
-- **変異のカナリア**：「この1行をこう壊したら、このテストが落ちるはず」の一覧 `.claude/hooks/mutations.json` を、週1回 `.github/workflows/mutation-canaries.yml` が1件ずつ壊して流す（survived＝守りのテストが消えた）。一覧が今のコードに合っているかは、フックのテストが毎回見る。守りの行を足した・変えたら一覧に足す（`docs/harness.md` §7.22）
+- **変異のカナリア**：「この1行をこう壊したら、このテストが落ちるはず」の一覧 `.claude/hooks/mutations.json` を、週1回 `.github/workflows/mutation-canaries.yml` が1件ずつ壊して流す（survived＝守りのテストが消えた）。一覧が今のコードに合っているかは、フックのテスト（CI と `/pre-pr`。Stop フックは見ない）が見る。手元で `run` を流すときは長いタイムアウトか背景で（e2e の件は1件で1分近い）。守りの行を足した・変えたら一覧に足す（`docs/harness.md` §7.22）
 - **フックを変えたら** `.claude/hooks/tests/` にテストを足す（`python3 -m unittest discover -s .claude/hooks/tests`。CI の `build` でも流れる）
 - **CI**：指摘と結果は毎回アーティファクト `harness-events` に残る（main への push の失敗＝`main-red`）。**記録するのは `build` ジョブだけ**（`slo-rules` は記録しない。2026-10-17 利用者判断）
 - **記録の収集**：週1回 `.github/workflows/harness-collect.yml` が、CI のアーティファクトとマージされた PR の隠しブロックを孤立ブランチ `harness-data` に集め、`reports/YYYY-Www.md` を出す（`docs/harness.md` §8）。**`harness-data` に書くのはこのワークフローだけ**。コードの PR から書かない

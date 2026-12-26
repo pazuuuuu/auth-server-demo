@@ -6,7 +6,7 @@ name: Mutation canaries
 
 on:
   schedule:
-    - cron: '37 21 * * 0'   # Sunday 21:37 UTC (Monday 06:37 JST), before the weekly harness report
+    - cron: '37 21 * * 0'   # Sunday 21:37 UTC (Monday 06:37 JST). The results are not in the weekly harness report yet
   workflow_dispatch:
     inputs:
       only:
