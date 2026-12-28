@@ -83,7 +83,7 @@
     {
       "id": "cors-preflight-chain",
       "file": "src/main/java/com/example/authserver/config/SecurityConfig.java",
-      "find": "            // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）\n            .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))\n",
+      "find": "            // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）\n            .cors((cors) -> cors.configurationSource(browserClientCors))\n",
       "replace": "            // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）\n",
       "runner": "maven",
       "tests": "BrowserClientCorsTest",
@@ -119,6 +119,66 @@
       "tests": "test/config.test.js",
       "why": "SPA はトークンをメモリだけに置く（sessionStorage・localStorage に置かない）",
       "from": "SPA はトークンをメモリだけに置く判断（2026-12-12 利用者判断）＝docs/test-rp.md §5"
+    },
+    {
+      "id": "spa-origin-checked-at-startup",
+      "file": "src/main/java/com/example/authserver/config/AuthorizationServerConfig.java",
+      "find": "        requireValidSpaOrigin(spaOrigin);\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "OidcClientRegistrationTest",
+      "why": "SPA の origin（SPA_ORIGIN）の形を起動時に確かめないと、http の外の origin が redirect_uri と CORS に入る",
+      "from": "クラウドに置く PR で足した守り＝docs/deploy.md §2"
+    },
+    {
+      "id": "spa-origin-no-http-localhost",
+      "file": "src/main/java/com/example/authserver/config/AuthorizationServerConfig.java",
+      "find": "\"localhost\".equals(URI.create(origin).getHost())",
+      "replace": "false",
+      "runner": "maven",
+      "tests": "OidcClientRegistrationTest",
+      "why": "http の localhost を SPA の origin にしない（RFC 8252 §8.3・規約 oauth/redirect-uri-https と同じ）",
+      "from": "クラウドに置く PR で足した守り＝docs/deploy.md §2"
+    },
+    {
+      "id": "cors-follows-spa-origin",
+      "file": "src/main/java/com/example/authserver/config/SecurityConfig.java",
+      "find": "return BrowserClientCors.source(spaOrigin);",
+      "replace": "return BrowserClientCors.source(AuthorizationServerConfig.DEFAULT_SPA_ORIGIN);",
+      "runner": "maven",
+      "tests": "CloudSettingsTest",
+      "why": "CORS を許す origin が設定の SPA の origin に追いつかないと、クラウドの SPA がトークンを受け取れない（または手元の origin に許したまま残る）",
+      "from": "クラウドに置く PR で足した守り＝docs/deploy.md §2"
+    },
+    {
+      "id": "cors-main-chain-follows-spa-origin",
+      "file": "src/main/java/com/example/authserver/config/SecurityConfig.java",
+      "find": "            // ブラウザだけで動くテスト用 RP（SPA）が呼ぶ窓口にだけ CORS を許す（BrowserClientCors・docs/test-rp.md §5）\n            .cors((cors) -> cors.configurationSource(browserClientCors))\n",
+      "replace": "            // ブラウザだけで動くテスト用 RP（SPA）が呼ぶ窓口にだけ CORS を許す（BrowserClientCors・docs/test-rp.md §5）\n            .cors((cors) -> cors.configurationSource(BrowserClientCors.source(AuthorizationServerConfig.DEFAULT_SPA_ORIGIN)))\n",
+      "runner": "maven",
+      "tests": "CloudSettingsTest",
+      "why": "実際の呼び出し（ディスカバリ・トークン・userinfo）に答える1つ目のチェーンの CORS が設定の origin を見ないと、クラウドの SPA が応答を読めない",
+      "from": "クラウドに置く PR の reviewer の指摘（1つ目のチェーンを既定に戻しても落ちない）＝docs/harness.md §7.23"
+    },
+    {
+      "id": "spa-redirect-follows-spa-origin",
+      "file": "src/main/java/com/example/authserver/config/AuthorizationServerConfig.java",
+      "find": ".redirectUri(origin + \"/callback\")",
+      "replace": ".redirectUri(DEFAULT_SPA_ORIGIN + \"/callback\")",
+      "runner": "maven",
+      "tests": "CloudSettingsTest",
+      "why": "SPA のクライアントの redirect_uri が設定の origin に追いつかないと、クラウドの SPA が認可の応答を受け取れない（手元の戻り先が残る）",
+      "from": "クラウドに置く PR の reviewer の指摘（戻り先のカナリアが無い）＝docs/harness.md §7.23"
+    },
+    {
+      "id": "rls-sql-runs-on-postgresql",
+      "file": "src/main/resources/application.properties",
+      "find": "spring.sql.init.platform=postgresql\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "DocsSyncRulesTest",
+      "why": "platform の行が無いと RLS の SQL が流れず、既にある DB では起動も通って黙って Data API からの壁が1枚になる",
+      "from": "クラウドに置く PR の reviewer 2周目の指摘＝docs/harness.md §7.23"
     }
   ]
 }

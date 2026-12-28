@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -20,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * docs どうし・docs と CI の食い違いのうち、字面で判定できるもの（docs/harness.md §3.1・§7.21）。
+ * あわせて、クラウドに置く設定（`render.yaml`・PostgreSQL だけで流す SQL）のうち、テストでは流れないので字面で見るもの（§7.23）。
  * 週次レポートの分析で、reviewer が何度も見つけていた形（`review/docs-sync`）を、前の段に移した。
  * 名前が *RulesTest なので Stop フックでも流れる（ただし Stop フックは `src/`・`pom.xml` の変更でしか流れない＝docs・CLAUDE.md・ci.yml だけの変更では流れない。`/pre-pr` と CI で必ず流れる）。
  * 見本（カナリア）はこのクラスの中に置く（{@code RfcConformanceRulesTest} と同じ）。
@@ -28,11 +30,24 @@ class DocsSyncRulesTest {
 
     static final String STEPS = "docs/ci-steps";
     static final String VERSION = "docs/version-sync";
+    static final String RENDER = "config/render-env";
+    static final String RLS = "db/rls-all-tables";
 
     private static final Path CI = Paths.get(".github/workflows/ci.yml");
     private static final Path HARNESS = Paths.get("docs/harness.md");
     private static final Path CLAUDE = Paths.get("CLAUDE.md");
     private static final Path DOCS = Paths.get("docs");
+    private static final Path RENDER_YAML = Paths.get("render.yaml");
+
+    /** render.yaml に値を書いてよい環境変数（秘密でも、作るまで決まらない URL でもないもの）。ほかは Render の画面で入れる（docs/deploy.md）。 */
+    static final Set<String> PLAIN_VALUES = Set.of("FORWARD_HEADERS_STRATEGY", "NODE_VERSION");
+    private static final Pattern ENV_KEY = Pattern.compile("^(\\s*)- key:\\s*(\\S+)\\s*$");
+    /** `key:` を含むと読める行（読めた `- key:` の行と数を比べ、字面で読めない書き方を黙って見逃さない）。 */
+    private static final Pattern ANY_KEY = Pattern.compile("^\\s*-?\\s*\\{?\\s*key\\s*:");
+    private static final Path SCHEMA = Paths.get("src/main/resources/schema.sql");
+    private static final Path SCHEMA_PG = Paths.get("src/main/resources/schema-postgresql.sql");
+    private static final Path MAIN_PROPERTIES = Paths.get("src/main/resources/application.properties");
+    private static final Pattern CREATE_TABLE = Pattern.compile("(?im)^\\s*CREATE TABLE IF NOT EXISTS\\s+(\\w+)");
 
     /** CI の `--steps "verify=…,rp=…"` の段の名前。 */
     private static final Pattern CI_STEPS = Pattern.compile("--steps \"([^\"]+)\"");
@@ -44,7 +59,7 @@ class DocsSyncRulesTest {
      */
     private static final Pattern SUMMARY_VERSION = Pattern.compile("v(\\d+\\.\\d+)＝");
     /**
-     * CLAUDE.md で版の要約（`vN.M＝`）を見つけた行の下限（今は harness・test-rp・SLO の3行）。
+     * CLAUDE.md で版の要約（`vN.M＝`）を見つけた行の下限（今は harness・test-rp・deploy・SLO の4行）。
      * 要約の書き方がずれて（`＝` を落とす等）規約が何も見なくなったら、黙らずに落とす。docs を減らしたら下げてよい。
      */
     static final int MIN_SUMMARIES = 3;
@@ -75,6 +90,95 @@ class DocsSyncRulesTest {
                     "docs/harness.md §3.1（`docs/version-sync`）・§7.21");
         }
         v.assertNone();
+    }
+
+    @Test
+    void renderyamlの環境変数は秘密を書かずプロキシのヘッダーを信じる() throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest");
+        checkRender(RENDER_YAML, read(RENDER_YAML), v);
+        v.assertNone();
+    }
+
+    /**
+     * render.yaml の環境変数（`- key:` の行）が、決めた3つの形のどれかであること：値を書いてよいもの（{@link #PLAIN_VALUES}）だけ `value:`／
+     * ほかは `sync: false`（Render の画面で入れる）か `generateValue: true`（Render が作る）。公開のリポジトリに秘密を書く口を塞ぐ。
+     * あわせて、`FORWARD_HEADERS_STRATEGY` が `native` であること（無いと、パスキーでログインしても RP に戻らない＝docs/test-rp.md §6.1。
+     * CloudSettingsTest は設定を自分で渡すので、この行を消しても落ちない）。
+     */
+    static void checkRender(Path file, String text, Violations v) {
+        String[] lines = text.split("\n", -1);
+        boolean nativeSeen = false;
+        for (int i = 0; i < lines.length; i++) {
+            Matcher m = ENV_KEY.matcher(lines[i]);
+            if (!m.matches()) {
+                if (ANY_KEY.matcher(lines[i]).find()) {
+                    v.add(file, i + 1, lines[i], RENDER, "この規約が字面で読めない書き方の `key:`（行末のコメント・`key` が先頭でない・1行の `{ key: … }` など）",
+                            "`- key: 名前` だけの行にし、`value:`・`sync:`・`generateValue:` は次の行に書く",
+                            "docs/harness.md §3（`config/render-env` の限界）・§7.23");
+                }
+                continue;
+            }
+            String key = m.group(2);
+            String inner = m.group(1) + "  ";
+            String value = null;
+            boolean fromDashboard = false;
+            for (int j = i + 1; j < lines.length && lines[j].startsWith(inner) && !lines[j].trim().startsWith("- "); j++) {
+                String t = lines[j].trim();
+                if (t.startsWith("value:")) {
+                    value = t.substring("value:".length()).trim().replace("\"", "");
+                } else if (t.equals("sync: false") || t.equals("generateValue: true")) {
+                    fromDashboard = true;
+                }
+            }
+            if (value != null && !PLAIN_VALUES.contains(key)) {
+                v.add(file, i + 1, lines[i], RENDER, "環境変数 `" + key + "` の値を render.yaml に書いている（公開のリポジトリに残る）",
+                        "`value:` を消して `sync: false`（Render の画面で入れる）か `generateValue: true` にする。秘密でも URL でもない設定なら PLAIN_VALUES に足す",
+                        "docs/deploy.md §2・§4／docs/harness.md §7.23");
+            } else if (value == null && !fromDashboard) {
+                v.add(file, i + 1, lines[i], RENDER, "環境変数 `" + key + "` に値の入れ方（`value:`・`sync: false`・`generateValue: true`）が無い",
+                        "どれか1つを書く（秘密なら `sync: false`）", "docs/deploy.md §2／docs/harness.md §7.23");
+            }
+            if (key.equals("FORWARD_HEADERS_STRATEGY") && "native".equals(value)) {
+                nativeSeen = true;
+            }
+        }
+        if (!nativeSeen) {
+            v.add(file, 1, null, RENDER, "認可サーバの `FORWARD_HEADERS_STRATEGY` が `native` になっていない",
+                    "`- key: FORWARD_HEADERS_STRATEGY` と `value: native` を認可サーバの envVars に書く",
+                    "docs/deploy.md §2・§4／docs/test-rp.md §6.1／docs/harness.md §7.23");
+        }
+    }
+
+    @Test
+    void PostgreSQLでは全部の表のRLSを有効にする() throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest");
+        checkRls(SCHEMA, read(SCHEMA), SCHEMA_PG, read(SCHEMA_PG), MAIN_PROPERTIES, read(MAIN_PROPERTIES), v);
+        v.assertNone();
+    }
+
+    /**
+     * Supabase の Data API から表を見えなくする2枚目の壁（docs/deploy.md §4）。テストの H2 では流れないので字面で見る：
+     * `schema.sql` で作る表すべてに `schema-postgresql.sql` の `ALTER TABLE 名前 ENABLE ROW LEVEL SECURITY` がある／
+     * 既定の properties で platform が postgresql で、`schema-locations` が `schema.sql` から始まり platform の SQL も読む。
+     * 表を足して書き忘れる・設定の行を消すと、既にある DB では起動も通って黙って壁が1枚になる。
+     */
+    static void checkRls(Path schema, String schemaText, Path pg, String pgText, Path props, String propsText, Violations v) {
+        Matcher m = CREATE_TABLE.matcher(schemaText);
+        while (m.find()) {
+            String table = m.group(1);
+            Pattern enable = Pattern.compile("(?im)^\\s*ALTER TABLE\\s+" + Pattern.quote(table) + "\\s+ENABLE ROW LEVEL SECURITY\\s*;");
+            if (!enable.matcher(pgText).find()) {
+                v.add(pg, 1, null, RLS, "表 `" + table + "`（" + schema + ":" + lineOf(schemaText, m.start()) + "）の RLS を有効にしていない",
+                        "`ALTER TABLE " + table + " ENABLE ROW LEVEL SECURITY;` を足す", "docs/deploy.md §4／docs/harness.md §7.23");
+            }
+        }
+        if (!Pattern.compile("(?m)^spring\\.sql\\.init\\.platform=postgresql\\s*$").matcher(propsText).find()
+                || !Pattern.compile("(?m)^spring\\.sql\\.init\\.schema-locations=classpath:schema\\.sql,\\S*schema-\\$\\{spring\\.sql\\.init\\.platform\\}\\.sql\\s*$")
+                        .matcher(propsText).find()) {
+            v.add(props, 1, null, RLS, "既定の properties で、PostgreSQL だけの SQL（RLS）を schema.sql の後に流す設定が無い",
+                    "`spring.sql.init.platform=postgresql` と `spring.sql.init.schema-locations=classpath:schema.sql,optional:classpath:schema-${spring.sql.init.platform}.sql` を書く",
+                    "docs/deploy.md §2・§4／docs/harness.md §7.23");
+        }
     }
 
     /**
@@ -198,6 +302,78 @@ class DocsSyncRulesTest {
     private static final String CI_SAMPLE = "      - run: python3 x.py ci --steps \"verify=${{ a }},e2e=${{ b }}\"\n";
     private static final String ROW = "| CI の事象アーティファクト `harness-events` | 落ちた段 `failed_steps`（`verify`・`e2e`） |\n";
     private static final String HARNESS_ROW = "## 2. 部品\n\n" + ROW + "\n## 3. 規約\n";
+
+    private static final String RENDER_SAMPLE = "    envVars:\n"
+            + "      # コメント\n"
+            + "      - key: FORWARD_HEADERS_STRATEGY\n        value: native\n"
+            + "      - key: DB_PASSWORD\n        sync: false\n"
+            + "      - key: OIDC_CLIENT_SECRET\n        generateValue: true\n"
+            + "      - key: NODE_VERSION\n        value: \"22\"\n";
+
+    private static List<String> renderHits(String yaml) {
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkRender(RENDER_YAML, yaml, v);
+        return v.ruleIds();
+    }
+
+    private static final String SCHEMA_SAMPLE = "CREATE TABLE IF NOT EXISTS users (\n  id int\n);\ncreate table if not exists user_credentials (\n);\n";
+    private static final String PG_SAMPLE = "-- コメント\nALTER TABLE users ENABLE ROW LEVEL SECURITY;\nALTER TABLE user_credentials ENABLE ROW LEVEL SECURITY;\n";
+    private static final String PROPS_SAMPLE = "spring.sql.init.platform=postgresql\n"
+            + "spring.sql.init.schema-locations=classpath:schema.sql,optional:classpath:schema-${spring.sql.init.platform}.sql\n";
+
+    private static List<String> rlsHits(String schema, String pg, String props) {
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkRls(SCHEMA, schema, SCHEMA_PG, pg, MAIN_PROPERTIES, props, v);
+        return v.ruleIds();
+    }
+
+    @Test
+    void 全部の表のRLSを有効にしていれば当たらない() {
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE, PROPS_SAMPLE)).isEmpty();
+    }
+
+    @Test
+    void RLSの書き忘れや流す設定の欠けがあれば当たる() {
+        // 表を足して書き忘れる（小文字の create table も表とみなす）
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE.replace("ALTER TABLE user_credentials ENABLE ROW LEVEL SECURITY;\n", ""), PROPS_SAMPLE))
+                .containsExactly(RLS);
+        // 名前が前だけ同じ表（users と users_x）を取り違えない
+        assertThat(rlsHits(SCHEMA_SAMPLE + "CREATE TABLE IF NOT EXISTS users_x (\n);\n", PG_SAMPLE, PROPS_SAMPLE)).containsExactly(RLS);
+        // コメントにしただけ
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE.replace("ALTER TABLE users", "-- ALTER TABLE users"), PROPS_SAMPLE)).containsExactly(RLS);
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE, PROPS_SAMPLE.replace("spring.sql.init.platform=postgresql\n", ""))).containsExactly(RLS);
+        // Spring の既定の順番（platform の SQL が先）に戻す・platform の SQL を読まない
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE, PROPS_SAMPLE.replaceAll("schema-locations=.*", "schema-locations=classpath:schema-postgresql.sql,classpath:schema.sql")))
+                .containsExactly(RLS);
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE, PROPS_SAMPLE.replaceAll("schema-locations=.*", "schema-locations=classpath:schema.sql")))
+                .containsExactly(RLS);
+    }
+
+    @Test
+    void renderyamlの決めた形なら当たらない() {
+        assertThat(renderHits(RENDER_SAMPLE)).isEmpty();
+    }
+
+    @Test
+    void renderyamlに秘密の値や入れ方の無い環境変数があれば当たる() {
+        assertThat(renderHits(RENDER_SAMPLE.replace("DB_PASSWORD\n        sync: false", "DB_PASSWORD\n        value: hunter2")))
+                .containsExactly(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE + "      - key: JWT_SIGNING_KEY\n")).containsExactly(RENDER);
+        // sync: true（値をファイルから取る）は画面で入れる形ではない
+        assertThat(renderHits(RENDER_SAMPLE.replace("sync: false", "sync: true"))).containsExactly(RENDER);
+        // 字面で読めない書き方は、黙って見逃さずに当たる（行末のコメント・key が先頭でない・dash の後の空白が2つ・1行の形）
+        assertThat(renderHits(RENDER_SAMPLE.replace("- key: DB_PASSWORD\n", "- key: DB_PASSWORD  # 秘密\n"))).containsExactly(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE + "      - value: hunter2\n        key: JWT_SIGNING_KEY\n")).contains(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE.replace("- key: DB_PASSWORD", "-   key: DB_PASSWORD"))).containsExactly(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE + "      - { key: JWT_SIGNING_KEY, value: x }\n")).containsExactly(RENDER);
+    }
+
+    @Test
+    void renderyamlでプロキシのヘッダーを信じていなければ当たる() {
+        assertThat(renderHits(RENDER_SAMPLE.replace("value: native", "value: none"))).containsExactly(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE.replace("      - key: FORWARD_HEADERS_STRATEGY\n        value: native\n", "")))
+                .containsExactly(RENDER);
+    }
 
     private static List<String> stepHits(String ci, String harness) {
         Violations v = new Violations("DocsSyncRulesTest", false);

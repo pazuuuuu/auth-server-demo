@@ -13,7 +13,8 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 
 - `docs/harness.md` — ハーネス（ガイドとセンサー）の設計・規約の洗い出し・判断表
 - `docs/rfc-conformance.md` — RFC・OpenID Connect・WebAuthn の要件と、それを確かめるテスト・規約の対応表
-- `docs/test-rp.md` — 手元のテスト用 RP（`test-rp/`・`test-spa/`）の判断・動かし方・確かめたこと（v0.4＝サーバー側でトークンを持つ RP と、ブラウザだけで動く SPA。SPA は oidc-client-ts・トークンはメモリだけ。2026-12-12 利用者判断。v0.3 で実ブラウザでの通し `e2e/` を CI に入れた・v0.4 でパスキーの通しも＝2026-12-26 利用者判断）
+- `docs/test-rp.md` — 手元のテスト用 RP（`test-rp/`・`test-spa/`）の判断・動かし方・確かめたこと（v0.5＝サーバー側でトークンを持つ RP と、ブラウザだけで動く SPA。SPA は oidc-client-ts・トークンはメモリだけ。2026-12-12 利用者判断。v0.3 で実ブラウザでの通し `e2e/` を CI に入れた・v0.4 でパスキーの通しも＝2026-12-26 利用者判断・v0.5 で SPA をクラウドにも置けるようにした＝`docs/deploy.md`）
+- `docs/deploy.md` — クラウドに置く手順と判断（v0.1＝Render の無料枠に認可サーバ（Docker）と SPA（静的サイト）、DB は Supabase。秘密と URL は Render の画面で入れる。表の RLS は `schema-postgresql.sql` で有効にする。2026-12-28 利用者判断）
 - `docs/SLO.md` — SLI・SLO・エラーバジェットの運用ルール（v0.3＝計測とアラートを実装・値は仮）。判断：2026-10-17 案A（docs から）→ §7 署名鍵は環境変数の PEM・パスキーは 6.4 のまま自作 → §6 管理用エンドポイントは別ポート・SLO の定義は Sloth で生成。SLO の値を変えるときは `monitoring/sloth/authserver.yml` を直して `monitoring/generate.sh`
 
 ## 技術スタック
@@ -25,16 +26,17 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 | DB | PostgreSQL（Supabase）。テストは H2（`src/test/resources/application.properties`） | 資格情報は環境変数（`.env.example`）。**`.env` はコミットしない**。表は `schema.sql` で作り、Hibernate は `validate` だけ |
 | プロファイル | 既定＝本番向け／`dev`＝DEBUG ログ・デモ利用者・再設定リンクをログに出す | 開発向けの設定は `application-dev.properties` へ（既定に置くと `config/prod-defaults` で落ちる） |
 | ビルド | Maven Wrapper（`./mvnw verify`）。テスト用 RP は `./mvnw -f test-rp/pom.xml verify`、SPA は `test-spa/` で `npm ci && npm test && npm run build`（Node.js 22）。実ブラウザの通しは `e2e/` で `npm ci && npx playwright install chromium && npx playwright test`（`test-spa/` の `npm ci` の後。`docs/test-rp.md` §6） | CI も同じコマンド |
+| 置き場所 | Render（`render.yaml`・`Dockerfile`）＋ Supabase（`docs/deploy.md`） | 秘密（DB のパスワード・署名鍵）は Render の画面だけに入れる。Supabase の Data API は切る（表に RLS が無い）。SPA の origin は `SPA_ORIGIN`、プロキシの背後では `FORWARD_HEADERS_STRATEGY=native` |
 | 計測 | Actuator・Micrometer（Prometheus）・Sloth・promtool | `/actuator/prometheus` は管理用ポート（8081）だけ。外に出さない。SLO のルールは生成物（`monitoring/`）で、CI の `slo-rules` ジョブが食い違いを落とす |
 
 ## ハーネス（ガイドとセンサー）
 
-全体像・判断の理由は `docs/harness.md`（v0.28＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA・パスキーの検証の異常系テストと `amr`・チャットでの指摘の口 `human`・パスキーを登録する前の再認証・パスキーのログインのセッションの扱い・変わらない内部 ID と `sub`・パスキーのログインでも無効な利用者を通さない・Boot 3.5.16 と CVE-2026-47841 の見張りと DPoP を使わないこと（§7.16 の DPoP も案A）・パスキーを消せるのは本人だけ（§7.17 も案A）・パスキーの登録の検証で落とした応答は 400（§7.18）・実ブラウザでの通しを CI の段 `e2e` に（§7.19）・パスキーの通しとパスキーでログインすると RP に戻らなかった不具合（§7.20）・週次レポートの最初の分析と、規約 `docs/ci-steps`・`docs/version-sync`・reviewer の観点 `review/db-portability`・`review/harness-input`（§7.21）・PIT の食い違いの原因と、変異のカナリア（§7.22）。Q1〜Q3 とも案A・§7.14 の D1〜D4 とも案A）。
+全体像・判断の理由は `docs/harness.md`（v0.29＝段階1・センサーを導入・フックのテストを追加・段階2を一部・リフレッシュトークンの使い回しで失効・段階3の収集と週次レポート・RFC への適合の対応表とその「未」のテスト化・issuer を環境変数で固定・パスキーの RP ID を issuer から作る・CI に手元のテスト用 RP と SPA・パスキーの検証の異常系テストと `amr`・チャットでの指摘の口 `human`・パスキーを登録する前の再認証・パスキーのログインのセッションの扱い・変わらない内部 ID と `sub`・パスキーのログインでも無効な利用者を通さない・Boot 3.5.16 と CVE-2026-47841 の見張りと DPoP を使わないこと（§7.16 の DPoP も案A）・パスキーを消せるのは本人だけ（§7.17 も案A）・パスキーの登録の検証で落とした応答は 400（§7.18）・実ブラウザでの通しを CI の段 `e2e` に（§7.19）・パスキーの通しとパスキーでログインすると RP に戻らなかった不具合（§7.20）・週次レポートの最初の分析と、規約 `docs/ci-steps`・`docs/version-sync`・reviewer の観点 `review/db-portability`・`review/harness-input`（§7.21）・PIT の食い違いの原因と、変異のカナリア（§7.22）・クラウドに置く設定の見張り＝規約 `config/render-env`・`db/rls-all-tables` と変異のカナリア6件（§7.23）。Q1〜Q3 とも案A・§7.14 の D1〜D4 とも案A）。
 
 | | 計算系（決定的・速い） | 推論系（LLM の判断） |
 |---|---|---|
 | **ガイド** | `.claude/settings.json` のフック | 本ファイル・`docs/harness.md`・`/pre-pr` スキル |
-| **センサー** | 規約テスト `AuthRulesTest`・カナリア `CanaryRulesTest`・対応表のチェック `RfcConformanceRulesTest`・docs の食い違いのチェック `DocsSyncRulesTest`（CI の段の名前・CLAUDE.md の docs の版）・`./mvnw verify` の全テスト・フックのテスト `.claude/hooks/tests/`・**CI**（PR と main への push） | `harness-reviewer` サブエージェント（読み取り専用） |
+| **センサー** | 規約テスト `AuthRulesTest`・カナリア `CanaryRulesTest`・対応表のチェック `RfcConformanceRulesTest`・docs の食い違いのチェック `DocsSyncRulesTest`（CI の段の名前・CLAUDE.md の docs の版・`render.yaml` の秘密・PostgreSQL の表の RLS）・`./mvnw verify` の全テスト・フックのテスト `.claude/hooks/tests/`・**CI**（PR と main への push） | `harness-reviewer` サブエージェント（読み取り専用） |
 
 - **Stop フック**：`src/`・`pom.xml` に未コミットの変更か main に無いコミットがあると、ターンを終える前に `./mvnw test -Dtest=*RulesTest` を流す。落ちたら**違反と直し方が返ってくるので、そのまま直す**。止めるのは2回まで
 - **チャットで利用者に指摘・訂正されたら**、その場で `python3 .claude/hooks/harness_events.py human --rule <ID> --note <1行の要約>` で記録する（不具合・取り違え・決めていない仕様・ガイドの穴。ルールID が当たらなければ `gap/<名前>`。**利用者の言葉は写さず要約**。作業ブランチが無ければ次のブランチで、要約に元の PR 番号を書く。reviewer と同じ指摘なら同じルールID と `--file`。`docs/harness.md` §7.12）

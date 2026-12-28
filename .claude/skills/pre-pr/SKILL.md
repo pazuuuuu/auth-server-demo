@@ -24,6 +24,7 @@ python3 .claude/hooks/harness_events.py pre-pr   # 落ちて直したものを�
 - ルールを足した・変えたなら、`CanaryRulesTest` に「当たるべき見本」と「当たってはいけない見本」を足す（文書の規約＝`RfcConformanceRulesTest`・`DocsSyncRulesTest` は、そのクラスの中に見本を置く）
 - フック（`stop_sensors.py`・`harness_events.py`・`mutation_canaries.py`）を変えたなら、`.claude/hooks/tests/` に振る舞いのテストを足す
 - **守りの行（認証・認可・トークン・入力の確かめ）を足した・変えた、または「壊しても落ちない」と指摘されて直した**なら、その壊し方を変異のカナリアの一覧 `.claude/hooks/mutations.json` に足す（`find`＝壊す1か所・`replace`＝壊した形・`tests`＝捕まえるテスト。`docs/harness.md` §7.22）。足した分は `python3 .claude/hooks/mutation_canaries.py run --only <id>` で killed になることを見る（長いタイムアウトか背景で流し、終わったら `git status` で壊したまま残っていないかを見る）
+- 手で**わざと破って確かめる**ときは、先にコミットするか、ファイルの写しを取ってそこから戻す。`git checkout -- <パス>` で戻さない（まだコミットしていない変更ごと消える。2026-12-28 クラウドに置く PR で、戻す手順が未コミットの `src/main` を消しかけた）
 - コードを変えて一覧の `find` が見つからなくなったら（フックのテストが落ちる）、今の行に合わせて直す。守りの行が無くなったなら、守りが別の所に移ったかを確かめてから直す。**一覧から消して黙らせない**
 
 ## 2. 推論系センサー

@@ -1,5 +1,9 @@
 package com.example.authserver.config;
 
+import org.springframework.beans.factory.annotation.Value;
+
+import org.springframework.web.cors.CorsConfigurationSource;
+
 import com.example.authserver.data.JdbcPublicKeyCredentialUserEntityRepository;
 import com.example.authserver.data.JdbcUserCredentialRepository;
 import com.example.authserver.data.LoginNameUserDetailsService;
@@ -66,13 +70,20 @@ public class SecurityConfig {
         return http.build();
     }
 
+    /** SPA が呼ぶ窓口の CORS（BrowserClientCors）。origin は設定 app.spa-origin（SPA_ORIGIN）。2つのチェーンで同じものを使う。 */
+    @Bean
+    public CorsConfigurationSource browserClientCors(
+            @Value("${app.spa-origin:" + AuthorizationServerConfig.DEFAULT_SPA_ORIGIN + "}") String spaOrigin) {
+        return BrowserClientCors.source(spaOrigin);
+    }
+
     /** RFC 9449 §5.1 のメタデータの名前。DPoP は使わないので出さない。 */
     static final String DPOP_SIGNING_ALGS = "dpop_signing_alg_values_supported";
 
     @Bean
     @Order(1)
-    public SecurityFilterChain authorizationServerSecurityFilterChain(HttpSecurity http)
-            throws Exception {
+    public SecurityFilterChain authorizationServerSecurityFilterChain(HttpSecurity http,
+            CorsConfigurationSource browserClientCors) throws Exception {
         OAuth2AuthorizationServerConfiguration.applyDefaultSecurity(http);
         http.getConfigurer(OAuth2AuthorizationServerConfigurer.class)
             // 認可の応答とエラーに iss を付け、メタデータでも示す（RFC 9207・docs/harness.md §7.8）
@@ -91,7 +102,7 @@ public class SecurityConfig {
             // DPoP の証明は認可サーバに渡す前に取り除き、トークンは Bearer で出す（docs/harness.md §7.5 の判断3・§7.16）
             .addFilterBefore(new IgnoreDPoPFilter(), org.springframework.security.web.session.DisableEncodeUrlFilter.class)
             // ブラウザだけで動くテスト用 RP（SPA）が呼ぶ窓口にだけ CORS を許す（BrowserClientCors・docs/test-rp.md §5）
-            .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))
+            .cors((cors) -> cors.configurationSource(browserClientCors))
             // Redirect to the login page when not authenticated from the
             // authorization endpoint
             .exceptionHandling((exceptions) -> exceptions
@@ -111,14 +122,15 @@ public class SecurityConfig {
     @Order(2)
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http, ObjectProvider<Clock> clock,
             ApplicationEventPublisher events, UserRepository users, PasswordEncoder passwordEncoder,
-            WebAuthnRelyingPartyOperations relyingPartyOperations, UserDetailsService userDetailsService) throws Exception {
+            WebAuthnRelyingPartyOperations relyingPartyOperations, UserDetailsService userDetailsService,
+            CorsConfigurationSource browserClientCors) throws Exception {
         http
             // フォームのログインは利用者名で探す（ログインした後の名前は内部 ID＝docs/harness.md §7.14）。
             // 親の認証マネージャー（ID で探す UserDetailsService の Bean）には流さない：利用者名の欄に ID を入れてもログインさせない
             .authenticationManager(passwordLoginManager(users, passwordEncoder, events))
             // 上のチェーンはトークンの窓口を POST、userinfo を GET・POST だけ受けるので、ブラウザの事前確認（OPTIONS）はこちらに来る。
             // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）
-            .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))
+            .cors((cors) -> cors.configurationSource(browserClientCors))
             .authorizeHttpRequests((authorize) -> authorize
                 .requestMatchers(
                     SecurityConstants.LOGIN_URL, 

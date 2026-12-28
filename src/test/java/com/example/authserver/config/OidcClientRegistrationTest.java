@@ -134,6 +134,36 @@ class OidcClientRegistrationTest {
     }
 
     @Test
+    void SPAのoriginは設定で渡せて_戻り先がその1つになる() {
+        RegisteredClient client = AuthorizationServerConfig.spaClient(null, "https://spa.example.com");
+
+        assertThat(client.getRedirectUris()).containsExactly("https://spa.example.com/callback");
+        assertThat(client.getPostLogoutRedirectUris()).containsExactly("https://spa.example.com/");
+    }
+
+    @Test
+    void SPAのoriginが無いか形が違えば起動しない() {
+        for (String bad : new String[] {null, "", "spa.example.com", "http://spa.example.com", "https://spa.example.com/",
+                "https://spa.example.com/app", "https://spa.example.com?x=1", "https://user@spa.example.com",
+                "https://SPA.example.com", "http://localhost:9100", "http://127.0.0.1.evil.example", "ftp://127.0.0.1"}) {
+            assertThatThrownBy(() -> AuthorizationServerConfig.requireValidSpaOrigin(bad))
+                    .as("origin: %s", bad).isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("SPA_ORIGIN");
+        }
+        for (String ok : new String[] {"https://spa.example.com", "https://spa.example.com:8443",
+                "http://127.0.0.1:9100", "http://[::1]:9100", AuthorizationServerConfig.DEFAULT_SPA_ORIGIN}) {
+            AuthorizationServerConfig.requireValidSpaOrigin(ok);
+        }
+    }
+
+    @Test
+    void 形の違うSPAのoriginでは起動の時点で止まる() {
+        assertThatThrownBy(() -> new AuthorizationServerConfig().clientLoader(repository, passwordEncoder,
+                "test-only-client-secret-0123456789abcdef", "http://spa.example.com"))
+                .isInstanceOf(IllegalStateException.class).hasMessageStartingWith("SPA_ORIGIN");
+    }
+
+    @Test
     void issuerを拒むときのメッセージに値を入れない() {
         assertThatThrownBy(() -> AuthorizationServerConfig.requireValidIssuer("https://user:s3cret-pass@auth.example.com", false))
                 .isInstanceOf(IllegalStateException.class)

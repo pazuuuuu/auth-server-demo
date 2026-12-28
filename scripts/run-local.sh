@@ -15,4 +15,4 @@ cd "$(dirname "$0")/.."
 exec ./mvnw -B -ntp -q spring-boot:run \
   -Dspring-boot.run.useTestClasspath=true \
   -Dspring-boot.run.profiles=dev \
-  "-Dspring-boot.run.arguments=--spring.datasource.url=jdbc:h2:mem:authserver;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH --spring.datasource.username=sa --spring.datasource.password= --spring.datasource.driver-class-name=org.h2.Driver --management.server.port=${MANAGEMENT_PORT:-8081}"
+  "-Dspring-boot.run.arguments=--spring.datasource.url=jdbc:h2:mem:authserver;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH --spring.datasource.username=sa --spring.datasource.password= --spring.datasource.driver-class-name=org.h2.Driver --spring.sql.init.platform=h2 --management.server.port=${MANAGEMENT_PORT:-8081}"

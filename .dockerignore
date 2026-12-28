@@ -1,0 +1,7 @@
+# コンテナに入れるのは認可サーバの build に要るもの（mvnw・pom.xml・src）だけ
+*
+!.mvn/
+!mvnw
+!pom.xml
+!src/
+src/test/
