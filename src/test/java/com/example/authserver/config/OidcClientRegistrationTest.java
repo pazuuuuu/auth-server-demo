@@ -157,6 +157,13 @@ class OidcClientRegistrationTest {
     }
 
     @Test
+    void 形の違うSPAのoriginでは起動の時点で止まる() {
+        assertThatThrownBy(() -> new AuthorizationServerConfig().clientLoader(repository, passwordEncoder,
+                "test-only-client-secret-0123456789abcdef", "http://spa.example.com"))
+                .isInstanceOf(IllegalStateException.class).hasMessageStartingWith("SPA_ORIGIN");
+    }
+
+    @Test
     void issuerを拒むときのメッセージに値を入れない() {
         assertThatThrownBy(() -> AuthorizationServerConfig.requireValidIssuer("https://user:s3cret-pass@auth.example.com", false))
                 .isInstanceOf(IllegalStateException.class)
