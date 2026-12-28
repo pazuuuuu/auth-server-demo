@@ -13,7 +13,8 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 
 - `docs/harness.md` — ハーネス（ガイドとセンサー）の設計・規約の洗い出し・判断表
 - `docs/rfc-conformance.md` — RFC・OpenID Connect・WebAuthn の要件と、それを確かめるテスト・規約の対応表
-- `docs/test-rp.md` — 手元のテスト用 RP（`test-rp/`・`test-spa/`）の判断・動かし方・確かめたこと（v0.4＝サーバー側でトークンを持つ RP と、ブラウザだけで動く SPA。SPA は oidc-client-ts・トークンはメモリだけ。2026-12-12 利用者判断。v0.3 で実ブラウザでの通し `e2e/` を CI に入れた・v0.4 でパスキーの通しも＝2026-12-26 利用者判断）
+- `docs/test-rp.md` — 手元のテスト用 RP（`test-rp/`・`test-spa/`）の判断・動かし方・確かめたこと（v0.5＝サーバー側でトークンを持つ RP と、ブラウザだけで動く SPA。SPA は oidc-client-ts・トークンはメモリだけ。2026-12-12 利用者判断。v0.3 で実ブラウザでの通し `e2e/` を CI に入れた・v0.4 でパスキーの通しも＝2026-12-26 利用者判断・v0.5 で SPA をクラウドにも置けるようにした＝`docs/deploy.md`）
+- `docs/deploy.md` — クラウドに置く手順と判断（v0.1＝Render の無料枠に認可サーバ（Docker）と SPA（静的サイト）、DB は Supabase。秘密と URL は Render の画面で入れる。2026-12-28 利用者判断）
 - `docs/SLO.md` — SLI・SLO・エラーバジェットの運用ルール（v0.3＝計測とアラートを実装・値は仮）。判断：2026-10-17 案A（docs から）→ §7 署名鍵は環境変数の PEM・パスキーは 6.4 のまま自作 → §6 管理用エンドポイントは別ポート・SLO の定義は Sloth で生成。SLO の値を変えるときは `monitoring/sloth/authserver.yml` を直して `monitoring/generate.sh`
 
 ## 技術スタック
@@ -25,6 +26,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 | DB | PostgreSQL（Supabase）。テストは H2（`src/test/resources/application.properties`） | 資格情報は環境変数（`.env.example`）。**`.env` はコミットしない**。表は `schema.sql` で作り、Hibernate は `validate` だけ |
 | プロファイル | 既定＝本番向け／`dev`＝DEBUG ログ・デモ利用者・再設定リンクをログに出す | 開発向けの設定は `application-dev.properties` へ（既定に置くと `config/prod-defaults` で落ちる） |
 | ビルド | Maven Wrapper（`./mvnw verify`）。テスト用 RP は `./mvnw -f test-rp/pom.xml verify`、SPA は `test-spa/` で `npm ci && npm test && npm run build`（Node.js 22）。実ブラウザの通しは `e2e/` で `npm ci && npx playwright install chromium && npx playwright test`（`test-spa/` の `npm ci` の後。`docs/test-rp.md` §6） | CI も同じコマンド |
+| 置き場所 | Render（`render.yaml`・`Dockerfile`）＋ Supabase（`docs/deploy.md`） | 秘密（DB のパスワード・署名鍵）は Render の画面だけに入れる。Supabase の Data API は切る（表に RLS が無い）。SPA の origin は `SPA_ORIGIN`、プロキシの背後では `FORWARD_HEADERS_STRATEGY=native` |
 | 計測 | Actuator・Micrometer（Prometheus）・Sloth・promtool | `/actuator/prometheus` は管理用ポート（8081）だけ。外に出さない。SLO のルールは生成物（`monitoring/`）で、CI の `slo-rules` ジョブが食い違いを落とす |
 
 ## ハーネス（ガイドとセンサー）

@@ -11,7 +11,7 @@ import java.util.List;
  * ブラウザだけで動くクライアント（SPA）が JavaScript から呼ぶ窓口にだけ、CORS を許す（docs/test-rp.md §5）。
  *
  * <ul>
- * <li>許す origin は登録した SPA の1つだけ（{@link AuthorizationServerConfig#SPA_ORIGIN}。完全一致。ワイルドカードは使わない）</li>
+ * <li>許す origin は登録した SPA の1つだけ（設定 app.spa-origin・既定は {@link AuthorizationServerConfig#DEFAULT_SPA_ORIGIN}。完全一致。ワイルドカードは使わない）</li>
  * <li>窓口はディスカバリ・トークン・userinfo だけ。認可・ログアウトは画面の遷移なので CORS は要らない。ログイン・同意の画面にも付けない</li>
  * <li>Cookie などの資格情報つきの呼び出しは許さない（allowCredentials=false）。トークンの窓口は client_id と code_verifier、userinfo は
  * Authorization ヘッダーのアクセストークンで受けるので、ログインの Cookie は要らない。許すと、ほかのサイトから利用者のセッションで呼べる窓口が増える</li>
@@ -28,9 +28,9 @@ final class BrowserClientCors {
     private BrowserClientCors() {
     }
 
-    static CorsConfigurationSource source() {
+    static CorsConfigurationSource source(String spaOrigin) {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(List.of(AuthorizationServerConfig.SPA_ORIGIN));
+        config.setAllowedOrigins(List.of(spaOrigin));
         config.setAllowedMethods(List.of("GET", "POST"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         config.setAllowCredentials(false);

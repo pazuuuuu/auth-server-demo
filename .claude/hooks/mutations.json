@@ -83,7 +83,7 @@
     {
       "id": "cors-preflight-chain",
       "file": "src/main/java/com/example/authserver/config/SecurityConfig.java",
-      "find": "            // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）\n            .cors((cors) -> cors.configurationSource(BrowserClientCors.source()))\n",
+      "find": "            // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）\n            .cors((cors) -> cors.configurationSource(browserClientCors))\n",
       "replace": "            // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）\n",
       "runner": "maven",
       "tests": "BrowserClientCorsTest",

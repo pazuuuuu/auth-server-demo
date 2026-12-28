@@ -70,8 +70,10 @@ public class AuthorizationServerConfig {
      */
     @Bean
     public ApplicationRunner clientLoader(RegisteredClientRepository repository, PasswordEncoder passwordEncoder,
-            @Value("${app.oidc-client.secret}") String clientSecret) {
+            @Value("${app.oidc-client.secret}") String clientSecret,
+            @Value("${app.spa-origin:" + DEFAULT_SPA_ORIGIN + "}") String spaOrigin) {
         requireStrongSecret(clientSecret);
+        requireValidSpaOrigin(spaOrigin);
         return args -> {
             String clientId = "oidc-client";
             RegisteredClient existing = repository.findByClientId(clientId);
@@ -100,15 +102,18 @@ public class AuthorizationServerConfig {
                             .build())
                     .build();
             repository.save(oidcClient);
-            repository.save(spaClient(repository.findByClientId(SPA_CLIENT_ID)));
+            repository.save(spaClient(repository.findByClientId(SPA_CLIENT_ID), spaOrigin));
         };
     }
 
     /** ブラウザだけで動く手元のテスト用 RP（test-spa/・docs/test-rp.md §5）。 */
     static final String SPA_CLIENT_ID = "spa-client";
 
-    /** そのテスト用 RP の origin。CORS もこの origin にだけ許す（BrowserClientCors）。 */
-    static final String SPA_ORIGIN = "http://127.0.0.1:9100";
+    /**
+     * そのテスト用 RP の origin の既定（手元の Vite）。クラウドに置くときは SPA_ORIGIN（app.spa-origin）で渡す（docs/deploy.md）。
+     * redirect_uri・ログアウト後の戻り先・CORS（BrowserClientCors）がこの1つになる。
+     */
+    static final String DEFAULT_SPA_ORIGIN = "http://127.0.0.1:9100";
 
     /**
      * 公開クライアント（秘密を持てないブラウザのアプリ）。PKCE が無ければコードを出さず交換もしない（RFC 9700 §2.1.1）。
@@ -116,14 +121,14 @@ public class AuthorizationServerConfig {
      * （CustomRefreshTokenGenerator）が公開クライアントには作らない（PublicClientFlowTest）。
      * 期限が切れたら、認可サーバにログインが残っていればパスワードを聞かれずにログインし直せる。
      */
-    static RegisteredClient spaClient(RegisteredClient existing) {
+    static RegisteredClient spaClient(RegisteredClient existing, String origin) {
         String id = existing != null ? existing.getId() : UUID.randomUUID().toString();
         return RegisteredClient.withId(id)
                 .clientId(SPA_CLIENT_ID)
                 .clientAuthenticationMethod(ClientAuthenticationMethod.NONE)
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-                .redirectUri(SPA_ORIGIN + "/callback")
-                .postLogoutRedirectUri(SPA_ORIGIN + "/")
+                .redirectUri(origin + "/callback")
+                .postLogoutRedirectUri(origin + "/")
                 .scope(OidcScopes.OPENID)
                 .scope(OidcScopes.PROFILE)
                 .clientSettings(ClientSettings.builder()
@@ -263,6 +268,24 @@ public class AuthorizationServerConfig {
      * 例外：allowHttpLoopback（dev とテストのプロファイルだけ true）のとき、loopback（localhost・127.0.0.1・[::1]）の http を許す。
      * 拒むときのメッセージに値は入れない（利用者情報つきの値でパスワードがログに出ないように）。
      */
+    /**
+     * SPA の origin（SPA_ORIGIN）。形は issuer と同じ決まり（https・小文字・パスと末尾の / なし）で、http は IP の loopback
+     * （127.0.0.1・[::1]）だけ。localhost は使わない（RFC 8252 §8.3。規約 oauth/redirect-uri-https と同じ）。形が違えば起動しない。
+     * 拒むときのメッセージに値は入れない。
+     */
+    static void requireValidSpaOrigin(String origin) {
+        String problem = issuerProblem(origin, true);
+        if (problem == null && "http".equals(URI.create(origin).getScheme()) && "localhost".equals(URI.create(origin).getHost())) {
+            problem = "must be https";
+        }
+        if (problem != null) {
+            if (problem.startsWith("must be https")) {
+                problem = "must be https (http only for 127.0.0.1 or [::1])";
+            }
+            throw new IllegalStateException("SPA_ORIGIN is not a valid origin: " + problem);
+        }
+    }
+
     static void requireValidIssuer(String issuer, boolean allowHttpLoopback) {
         String problem = issuerProblem(issuer, allowHttpLoopback);
         if (problem != null) {
