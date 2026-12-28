@@ -263,12 +263,6 @@ public class AuthorizationServerConfig {
     }
 
     /**
-     * RFC 8414 §2：issuer は https・クエリとフラグメントなし。
-     * 方針：利用者情報・パス（末尾の / を含む）・大文字のスキームとホストも拒む（ブラウザが送る origin・パスキーの RP ID は小文字。§7.10）。パスつきの issuer は、エンドポイントを根元でしか受けないこのサーバでは動かない。
-     * 例外：allowHttpLoopback（dev とテストのプロファイルだけ true）のとき、loopback（localhost・127.0.0.1・[::1]）の http を許す。
-     * 拒むときのメッセージに値は入れない（利用者情報つきの値でパスワードがログに出ないように）。
-     */
-    /**
      * SPA の origin（SPA_ORIGIN）。形は issuer と同じ決まり（https・小文字・パスと末尾の / なし）で、http は IP の loopback
      * （127.0.0.1・[::1]）だけ。localhost は使わない（RFC 8252 §8.3。規約 oauth/redirect-uri-https と同じ）。形が違えば起動しない。
      * 拒むときのメッセージに値は入れない。
@@ -286,6 +280,12 @@ public class AuthorizationServerConfig {
         }
     }
 
+    /**
+     * RFC 8414 §2：issuer は https・クエリとフラグメントなし。
+     * 方針：利用者情報・パス（末尾の / を含む）・大文字のスキームとホストも拒む（ブラウザが送る origin・パスキーの RP ID は小文字。§7.10）。パスつきの issuer は、エンドポイントを根元でしか受けないこのサーバでは動かない。
+     * 例外：allowHttpLoopback（dev とテストのプロファイルだけ true）のとき、loopback（localhost・127.0.0.1・[::1]）の http を許す。
+     * 拒むときのメッセージに値は入れない（利用者情報つきの値でパスワードがログに出ないように）。
+     */
     static void requireValidIssuer(String issuer, boolean allowHttpLoopback) {
         String problem = issuerProblem(issuer, allowHttpLoopback);
         if (problem != null) {

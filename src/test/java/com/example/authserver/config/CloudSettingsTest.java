@@ -54,6 +54,15 @@ class CloudSettingsTest {
     }
 
     @Test
+    void 実際の呼び出しにも設定で渡したSPAのoriginだけが許される() throws Exception {
+        // 事前確認（OPTIONS）は2つ目のチェーンが答える。実際の GET は1つ目のチェーン（認可サーバ）が答えるので、別に確かめる
+        assertThat(discovery("https://spa.example.com").headers().firstValue("Access-Control-Allow-Origin"))
+                .contains("https://spa.example.com");
+        assertThat(discovery(AuthorizationServerConfig.DEFAULT_SPA_ORIGIN).headers().firstValue("Access-Control-Allow-Origin"))
+                .isEmpty();
+    }
+
+    @Test
     void プロキシが付けたhttpsを信じてリダイレクト先をhttpsにする() throws Exception {
         HttpResponse<Void> behindProxy = HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/"))
                 .header("X-Forwarded-Proto", "https").header("X-Forwarded-Host", "auth.example.com").GET().build(),
@@ -67,6 +76,11 @@ class CloudSettingsTest {
                 HttpResponse.BodyHandlers.discarding());
         assertThat(direct.headers().firstValue("Location")).hasValueSatisfying(
                 location -> assertThat(location).startsWith("http://127.0.0.1:" + port + "/"));
+    }
+
+    private HttpResponse<Void> discovery(String origin) throws Exception {
+        return HTTP.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/.well-known/openid-configuration"))
+                .header("Origin", origin).GET().build(), HttpResponse.BodyHandlers.discarding());
     }
 
     private HttpResponse<Void> preflight(String origin) throws Exception {

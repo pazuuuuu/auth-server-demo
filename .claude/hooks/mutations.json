@@ -149,6 +149,26 @@
       "tests": "CloudSettingsTest",
       "why": "CORS を許す origin が設定の SPA の origin に追いつかないと、クラウドの SPA がトークンを受け取れない（または手元の origin に許したまま残る）",
       "from": "クラウドに置く PR で足した守り＝docs/deploy.md §2"
+    },
+    {
+      "id": "cors-main-chain-follows-spa-origin",
+      "file": "src/main/java/com/example/authserver/config/SecurityConfig.java",
+      "find": "            // ブラウザだけで動くテスト用 RP（SPA）が呼ぶ窓口にだけ CORS を許す（BrowserClientCors・docs/test-rp.md §5）\n            .cors((cors) -> cors.configurationSource(browserClientCors))\n",
+      "replace": "            // ブラウザだけで動くテスト用 RP（SPA）が呼ぶ窓口にだけ CORS を許す（BrowserClientCors・docs/test-rp.md §5）\n            .cors((cors) -> cors.configurationSource(BrowserClientCors.source(AuthorizationServerConfig.DEFAULT_SPA_ORIGIN)))\n",
+      "runner": "maven",
+      "tests": "CloudSettingsTest",
+      "why": "実際の呼び出し（ディスカバリ・トークン・userinfo）に答える1つ目のチェーンの CORS が設定の origin を見ないと、クラウドの SPA が応答を読めない",
+      "from": "クラウドに置く PR の reviewer の指摘（1つ目のチェーンを既定に戻しても落ちない）＝docs/harness.md §7.23"
+    },
+    {
+      "id": "spa-redirect-follows-spa-origin",
+      "file": "src/main/java/com/example/authserver/config/AuthorizationServerConfig.java",
+      "find": ".redirectUri(origin + \"/callback\")",
+      "replace": ".redirectUri(DEFAULT_SPA_ORIGIN + \"/callback\")",
+      "runner": "maven",
+      "tests": "CloudSettingsTest",
+      "why": "SPA のクライアントの redirect_uri が設定の origin に追いつかないと、クラウドの SPA が認可の応答を受け取れない（手元の戻り先が残る）",
+      "from": "クラウドに置く PR の reviewer の指摘（戻り先のカナリアが無い）＝docs/harness.md §7.23"
     }
   ]
 }

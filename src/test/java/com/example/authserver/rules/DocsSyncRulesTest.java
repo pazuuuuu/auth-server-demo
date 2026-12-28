@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -28,11 +29,17 @@ class DocsSyncRulesTest {
 
     static final String STEPS = "docs/ci-steps";
     static final String VERSION = "docs/version-sync";
+    static final String RENDER = "config/render-env";
 
     private static final Path CI = Paths.get(".github/workflows/ci.yml");
     private static final Path HARNESS = Paths.get("docs/harness.md");
     private static final Path CLAUDE = Paths.get("CLAUDE.md");
     private static final Path DOCS = Paths.get("docs");
+    private static final Path RENDER_YAML = Paths.get("render.yaml");
+
+    /** render.yaml に値を書いてよい環境変数（秘密でも、作るまで決まらない URL でもないもの）。ほかは Render の画面で入れる（docs/deploy.md）。 */
+    static final Set<String> PLAIN_VALUES = Set.of("FORWARD_HEADERS_STRATEGY", "NODE_VERSION");
+    private static final Pattern ENV_KEY = Pattern.compile("^(\\s*)- key:\\s*(\\S+)\\s*$");
 
     /** CI の `--steps "verify=…,rp=…"` の段の名前。 */
     private static final Pattern CI_STEPS = Pattern.compile("--steps \"([^\"]+)\"");
@@ -75,6 +82,58 @@ class DocsSyncRulesTest {
                     "docs/harness.md §3.1（`docs/version-sync`）・§7.21");
         }
         v.assertNone();
+    }
+
+    @Test
+    void renderyamlの環境変数は秘密を書かずプロキシのヘッダーを信じる() throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest");
+        checkRender(RENDER_YAML, read(RENDER_YAML), v);
+        v.assertNone();
+    }
+
+    /**
+     * render.yaml の環境変数（`- key:` の行）が、決めた3つの形のどれかであること：値を書いてよいもの（{@link #PLAIN_VALUES}）だけ `value:`／
+     * ほかは `sync: false`（Render の画面で入れる）か `generateValue: true`（Render が作る）。公開のリポジトリに秘密を書く口を塞ぐ。
+     * あわせて、`FORWARD_HEADERS_STRATEGY` が `native` であること（無いと、パスキーでログインしても RP に戻らない＝docs/test-rp.md §6.1。
+     * CloudSettingsTest は設定を自分で渡すので、この行を消しても落ちない）。
+     */
+    static void checkRender(Path file, String text, Violations v) {
+        String[] lines = text.split("\n", -1);
+        boolean nativeSeen = false;
+        for (int i = 0; i < lines.length; i++) {
+            Matcher m = ENV_KEY.matcher(lines[i]);
+            if (!m.matches()) {
+                continue;
+            }
+            String key = m.group(2);
+            String inner = m.group(1) + "  ";
+            String value = null;
+            boolean fromDashboard = false;
+            for (int j = i + 1; j < lines.length && lines[j].startsWith(inner) && !lines[j].trim().startsWith("- "); j++) {
+                String t = lines[j].trim();
+                if (t.startsWith("value:")) {
+                    value = t.substring("value:".length()).trim().replace("\"", "");
+                } else if (t.equals("sync: false") || t.equals("generateValue: true")) {
+                    fromDashboard = true;
+                }
+            }
+            if (value != null && !PLAIN_VALUES.contains(key)) {
+                v.add(file, i + 1, lines[i], RENDER, "環境変数 `" + key + "` の値を render.yaml に書いている（公開のリポジトリに残る）",
+                        "`value:` を消して `sync: false`（Render の画面で入れる）か `generateValue: true` にする。秘密でも URL でもない設定なら PLAIN_VALUES に足す",
+                        "docs/deploy.md §2・§4／docs/harness.md §7.23");
+            } else if (value == null && !fromDashboard) {
+                v.add(file, i + 1, lines[i], RENDER, "環境変数 `" + key + "` に値の入れ方（`value:`・`sync: false`・`generateValue: true`）が無い",
+                        "どれか1つを書く（秘密なら `sync: false`）", "docs/deploy.md §2／docs/harness.md §7.23");
+            }
+            if (key.equals("FORWARD_HEADERS_STRATEGY") && "native".equals(value)) {
+                nativeSeen = true;
+            }
+        }
+        if (!nativeSeen) {
+            v.add(file, 1, null, RENDER, "認可サーバの `FORWARD_HEADERS_STRATEGY` が `native` になっていない",
+                    "`- key: FORWARD_HEADERS_STRATEGY` と `value: native` を認可サーバの envVars に書く",
+                    "docs/deploy.md §2・§4／docs/test-rp.md §6.1／docs/harness.md §7.23");
+        }
     }
 
     /**
@@ -198,6 +257,40 @@ class DocsSyncRulesTest {
     private static final String CI_SAMPLE = "      - run: python3 x.py ci --steps \"verify=${{ a }},e2e=${{ b }}\"\n";
     private static final String ROW = "| CI の事象アーティファクト `harness-events` | 落ちた段 `failed_steps`（`verify`・`e2e`） |\n";
     private static final String HARNESS_ROW = "## 2. 部品\n\n" + ROW + "\n## 3. 規約\n";
+
+    private static final String RENDER_SAMPLE = "    envVars:\n"
+            + "      # コメント\n"
+            + "      - key: FORWARD_HEADERS_STRATEGY\n        value: native\n"
+            + "      - key: DB_PASSWORD\n        sync: false\n"
+            + "      - key: OIDC_CLIENT_SECRET\n        generateValue: true\n"
+            + "      - key: NODE_VERSION\n        value: \"22\"\n";
+
+    private static List<String> renderHits(String yaml) {
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkRender(RENDER_YAML, yaml, v);
+        return v.ruleIds();
+    }
+
+    @Test
+    void renderyamlの決めた形なら当たらない() {
+        assertThat(renderHits(RENDER_SAMPLE)).isEmpty();
+    }
+
+    @Test
+    void renderyamlに秘密の値や入れ方の無い環境変数があれば当たる() {
+        assertThat(renderHits(RENDER_SAMPLE.replace("DB_PASSWORD\n        sync: false", "DB_PASSWORD\n        value: hunter2")))
+                .containsExactly(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE + "      - key: JWT_SIGNING_KEY\n")).containsExactly(RENDER);
+        // sync: true（値をファイルから取る）は画面で入れる形ではない
+        assertThat(renderHits(RENDER_SAMPLE.replace("sync: false", "sync: true"))).containsExactly(RENDER);
+    }
+
+    @Test
+    void renderyamlでプロキシのヘッダーを信じていなければ当たる() {
+        assertThat(renderHits(RENDER_SAMPLE.replace("value: native", "value: none"))).containsExactly(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE.replace("      - key: FORWARD_HEADERS_STRATEGY\n        value: native\n", "")))
+                .containsExactly(RENDER);
+    }
 
     private static List<String> stepHits(String ci, String harness) {
         Violations v = new Violations("DocsSyncRulesTest", false);
