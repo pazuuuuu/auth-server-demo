@@ -119,6 +119,36 @@
       "tests": "test/config.test.js",
       "why": "SPA はトークンをメモリだけに置く（sessionStorage・localStorage に置かない）",
       "from": "SPA はトークンをメモリだけに置く判断（2026-12-12 利用者判断）＝docs/test-rp.md §5"
+    },
+    {
+      "id": "spa-origin-checked-at-startup",
+      "file": "src/main/java/com/example/authserver/config/AuthorizationServerConfig.java",
+      "find": "        requireValidSpaOrigin(spaOrigin);\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "OidcClientRegistrationTest",
+      "why": "SPA の origin（SPA_ORIGIN）の形を起動時に確かめないと、http の外の origin が redirect_uri と CORS に入る",
+      "from": "クラウドに置く PR で足した守り＝docs/deploy.md §2"
+    },
+    {
+      "id": "spa-origin-no-http-localhost",
+      "file": "src/main/java/com/example/authserver/config/AuthorizationServerConfig.java",
+      "find": "\"localhost\".equals(URI.create(origin).getHost())",
+      "replace": "false",
+      "runner": "maven",
+      "tests": "OidcClientRegistrationTest",
+      "why": "http の localhost を SPA の origin にしない（RFC 8252 §8.3・規約 oauth/redirect-uri-https と同じ）",
+      "from": "クラウドに置く PR で足した守り＝docs/deploy.md §2"
+    },
+    {
+      "id": "cors-follows-spa-origin",
+      "file": "src/main/java/com/example/authserver/config/SecurityConfig.java",
+      "find": "return BrowserClientCors.source(spaOrigin);",
+      "replace": "return BrowserClientCors.source(AuthorizationServerConfig.DEFAULT_SPA_ORIGIN);",
+      "runner": "maven",
+      "tests": "CloudSettingsTest",
+      "why": "CORS を許す origin が設定の SPA の origin に追いつかないと、クラウドの SPA がトークンを受け取れない（または手元の origin に許したまま残る）",
+      "from": "クラウドに置く PR で足した守り＝docs/deploy.md §2"
     }
   ]
 }

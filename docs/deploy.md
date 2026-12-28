@@ -23,7 +23,9 @@ v0.1（2026-12-28。認可サーバを Render の無料枠に Docker で、ブ�
 | 設定 `PORT`（`server.port`） | 待ち受けのポート。Render が渡す。無ければ 8080 |
 | 設定 `FORWARD_HEADERS_STRATEGY`（`server.forward-headers-strategy`） | Render では `native`。TLS を終端するプロキシが付けた `X-Forwarded-Proto` 等を信じて、元の https を知る。無いとパスキーでログインしても RP に戻らない（`docs/test-rp.md` §6.1）。既定は `none` |
 
-テスト：`CloudSettingsTest`（本物の Tomcat を立てる。設定で渡した SPA の origin が戻り先と CORS の両方になり、手元の既定は通らない／`native` でプロキシの https を信じ、リダイレクト先が https になる。ヘッダーが無ければ http のまま）、`OidcClientRegistrationTest`（SPA の origin の形の表）。
+テスト：`CloudSettingsTest`（本物の Tomcat を立てる。設定で渡した SPA の origin が戻り先と CORS の両方になり、手元の既定は通らない／`native` でプロキシの https を信じ、リダイレクト先が https になる。ヘッダーが無ければ http のまま）、`OidcClientRegistrationTest`（SPA の origin の形の表・形が違えば起動の時点で止まる）。変異のカナリアの一覧に3件を足した（起動時の確かめを消す・http の localhost を通す・CORS が設定を見ない。どれも killed）。
+
+わざと壊して確かめた（どれもテストが落ちる）：テストの `native` を `none` にする／CORS が設定を見ない／SPA のクライアントの登録が設定を見ない／http の localhost を通す／起動時の確かめを外す。
 
 ## 3. 置く手順（利用者が行う）
 
