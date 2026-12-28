@@ -24,7 +24,7 @@ v0.1（2026-12-28。認可サーバを Render の無料枠に Docker で、ブ�
 | 設定 `PORT`（`server.port`） | 待ち受けのポート。Render が渡す。無ければ 8080 |
 | 設定 `FORWARD_HEADERS_STRATEGY`（`server.forward-headers-strategy`） | Render では `native`。TLS を終端するプロキシが付けた `X-Forwarded-Proto` 等を信じて、元の https を知る。無いとパスキーでログインしても RP に戻らない（`docs/test-rp.md` §6.1）。既定は `none` |
 
-テスト：`CloudSettingsTest`（本物の Tomcat を立てる。設定で渡した SPA の origin が戻り先と CORS の両方になり、手元の既定は通らない／`native` でプロキシの https を信じ、リダイレクト先が https になる。ヘッダーが無ければ http のまま）、`OidcClientRegistrationTest`（SPA の origin の形の表・形が違えば起動の時点で止まる）。`CloudSettingsTest` は、事前確認（2つ目のチェーンが答える）と実際の GET（1つ目のチェーンが答える）の両方で CORS を見る。変異のカナリアの一覧に5件を足した（起動時の確かめを消す・http の localhost を通す・CORS が設定を見ない＝2つのチェーンそれぞれ・SPA の戻り先が設定を見ない。どれも killed）。規約 `config/render-env`（`DocsSyncRulesTest`）が、`render.yaml` に秘密の値が書かれていないことと、`FORWARD_HEADERS_STRATEGY` が `native` であることを見る（`docs/harness.md` §7.23）。
+テスト：`CloudSettingsTest`（本物の Tomcat を立てる。設定で渡した SPA の origin が戻り先と CORS の両方になり、手元の既定は通らない／`native` でプロキシの https を信じ、リダイレクト先が https になる。ヘッダーが無ければ http のまま）、`OidcClientRegistrationTest`（SPA の origin の形の表・形が違えば起動の時点で止まる）。`CloudSettingsTest` は、事前確認（2つ目のチェーンが答える）と実際の GET（1つ目のチェーンが答える）の両方で CORS を見る。変異のカナリアの一覧に6件を足した（RLS の SQL を流す platform の行を消す・起動時の確かめを消す・http の localhost を通す・CORS が設定を見ない＝2つのチェーンそれぞれ・SPA の戻り先が設定を見ない。どれも killed）。規約 `config/render-env`（`DocsSyncRulesTest`）が、`render.yaml` に秘密の値が書かれていないことと、`FORWARD_HEADERS_STRATEGY` が `native` であることを見る。規約 `db/rls-all-tables` が、`schema.sql` の表すべての RLS を `schema-postgresql.sql` で有効にしていることと、それを流す設定を見る（`docs/harness.md` §7.23）。
 
 わざと壊して確かめた（どれもテストが落ちる）：テストの `native` を `none` にする／CORS が設定を見ない／SPA のクライアントの登録が設定を見ない／http の localhost を通す／起動時の確かめを外す。
 
@@ -34,6 +34,7 @@ v0.1（2026-12-28。認可サーバを Render の無料枠に Docker で、ブ�
 
 1. **Supabase**（このアプリ用のプロジェクト）
    - Data API を使わない設定にする（§4 の守り）
+   - SQL エディタで `select tablename, tableowner, rowsecurity from pg_tables where schemaname = 'public';` を流し、表がもうあれば持ち主が `postgres`（アプリがつなぐ役割）であることを見る。違うと、起動のたびに RLS を有効にする所で止まる
    - 画面上の「Connect」から **Session pooler** の接続先を見る（ホスト・ポート 5432・利用者 `postgres.<プロジェクトの ref>`）。直接の接続先（`db.<ref>.supabase.co`）は IPv6 だけで、Render からは届かない
    - DB のパスワードが分からなければ、設定画面で作り直す
 2. **署名鍵**を手元で作る：`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-key.pem`。中身を Render に貼った後、ファイルは手元で消すか安全な所に置く
@@ -45,7 +46,7 @@ v0.1（2026-12-28。認可サーバを Render の無料枠に Docker で、ブ�
 4. 作られた2つの URL が 3. で入れた値と違えば、環境変数を直して両方を作り直す（Manual Deploy）。**パスキーを登録する前に** URL を確定させる（issuer のホストがパスキーの RP ID になる）
 5. §6 の確かめをする
 
-`render.yaml` を変えずに main へマージすると、認可サーバは `src/main`・`pom.xml`・`Dockerfile`・`.mvn` が変わったときだけ作り直す（docs だけの変更で再起動しない）。作り直すと、ログインのセッションは消える。
+`render.yaml` を変えずに main へマージすると、認可サーバは `src/main`・`pom.xml`・`Dockerfile`・`.mvn`・`mvnw`・`.dockerignore` が変わったときだけ作り直す（docs だけの変更で再起動しない）。作り直すと、ログインのセッションは消える。
 
 ## 4. 守り
 
@@ -66,7 +67,8 @@ v0.1（2026-12-28。認可サーバを Render の無料枠に Docker で、ブ�
 
 - `https://<認可サーバ>/.well-known/openid-configuration` の `issuer` が `APP_ISSUER` と同じ
 - `curl -sI https://<認可サーバ>/` の `Location` が `https://` で始まる（http なら §4 のプロキシのヘッダーが効いていない）
-- Supabase の anon キー（公開のキー）で Data API を呼んでも、表が読めない：`curl -s "https://<ref>.supabase.co/rest/v1/users?select=username" -H "apikey: <anon キー>"` がエラーか空（`[]`）を返す
+- Supabase の anon キー（公開のキー）で Data API を呼んでも、表が読めない：`curl -s "https://<ref>.supabase.co/rest/v1/users?select=username" -H "apikey: <anon キー>"` がエラーか空（`[]`）を返す（Data API を切っていればエラー。ここで分かるのは1枚目の壁だけ）
+- 2枚目の壁（RLS）：SQL エディタで §3 の 1. の SQL を流し、8つの表すべてが `rowsecurity = true`。Supabase の Security Advisor に「RLS はあるがポリシーが無い」と出るのは、ポリシーを作らずに全部を閉じているためで、想定どおり
 - SPA を開き、ログインの画面まで行って戻れる（登録の画面が入るまでは、利用者がいないのでログインはできない）
 - 登録の画面が入ったら（次の PR）：スマホで登録 → パスワードでログイン → パスキーを登録 → パスキーでログインして SPA に戻る
 

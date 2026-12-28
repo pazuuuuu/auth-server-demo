@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * docs どうし・docs と CI の食い違いのうち、字面で判定できるもの（docs/harness.md §3.1・§7.21）。
+ * あわせて、クラウドに置く設定（`render.yaml`・PostgreSQL だけで流す SQL）のうち、テストでは流れないので字面で見るもの（§7.23）。
  * 週次レポートの分析で、reviewer が何度も見つけていた形（`review/docs-sync`）を、前の段に移した。
  * 名前が *RulesTest なので Stop フックでも流れる（ただし Stop フックは `src/`・`pom.xml` の変更でしか流れない＝docs・CLAUDE.md・ci.yml だけの変更では流れない。`/pre-pr` と CI で必ず流れる）。
  * 見本（カナリア）はこのクラスの中に置く（{@code RfcConformanceRulesTest} と同じ）。
@@ -30,6 +31,7 @@ class DocsSyncRulesTest {
     static final String STEPS = "docs/ci-steps";
     static final String VERSION = "docs/version-sync";
     static final String RENDER = "config/render-env";
+    static final String RLS = "db/rls-all-tables";
 
     private static final Path CI = Paths.get(".github/workflows/ci.yml");
     private static final Path HARNESS = Paths.get("docs/harness.md");
@@ -40,6 +42,12 @@ class DocsSyncRulesTest {
     /** render.yaml に値を書いてよい環境変数（秘密でも、作るまで決まらない URL でもないもの）。ほかは Render の画面で入れる（docs/deploy.md）。 */
     static final Set<String> PLAIN_VALUES = Set.of("FORWARD_HEADERS_STRATEGY", "NODE_VERSION");
     private static final Pattern ENV_KEY = Pattern.compile("^(\\s*)- key:\\s*(\\S+)\\s*$");
+    /** `key:` を含むと読める行（読めた `- key:` の行と数を比べ、字面で読めない書き方を黙って見逃さない）。 */
+    private static final Pattern ANY_KEY = Pattern.compile("^\\s*-?\\s*\\{?\\s*key\\s*:");
+    private static final Path SCHEMA = Paths.get("src/main/resources/schema.sql");
+    private static final Path SCHEMA_PG = Paths.get("src/main/resources/schema-postgresql.sql");
+    private static final Path MAIN_PROPERTIES = Paths.get("src/main/resources/application.properties");
+    private static final Pattern CREATE_TABLE = Pattern.compile("(?im)^\\s*CREATE TABLE IF NOT EXISTS\\s+(\\w+)");
 
     /** CI の `--steps "verify=…,rp=…"` の段の名前。 */
     private static final Pattern CI_STEPS = Pattern.compile("--steps \"([^\"]+)\"");
@@ -51,7 +59,7 @@ class DocsSyncRulesTest {
      */
     private static final Pattern SUMMARY_VERSION = Pattern.compile("v(\\d+\\.\\d+)＝");
     /**
-     * CLAUDE.md で版の要約（`vN.M＝`）を見つけた行の下限（今は harness・test-rp・SLO の3行）。
+     * CLAUDE.md で版の要約（`vN.M＝`）を見つけた行の下限（今は harness・test-rp・deploy・SLO の4行）。
      * 要約の書き方がずれて（`＝` を落とす等）規約が何も見なくなったら、黙らずに落とす。docs を減らしたら下げてよい。
      */
     static final int MIN_SUMMARIES = 3;
@@ -103,6 +111,11 @@ class DocsSyncRulesTest {
         for (int i = 0; i < lines.length; i++) {
             Matcher m = ENV_KEY.matcher(lines[i]);
             if (!m.matches()) {
+                if (ANY_KEY.matcher(lines[i]).find()) {
+                    v.add(file, i + 1, lines[i], RENDER, "この規約が字面で読めない書き方の `key:`（行末のコメント・`key` が先頭でない・1行の `{ key: … }` など）",
+                            "`- key: 名前` だけの行にし、`value:`・`sync:`・`generateValue:` は次の行に書く",
+                            "docs/harness.md §3（`config/render-env` の限界）・§7.23");
+                }
                 continue;
             }
             String key = m.group(2);
@@ -133,6 +146,38 @@ class DocsSyncRulesTest {
             v.add(file, 1, null, RENDER, "認可サーバの `FORWARD_HEADERS_STRATEGY` が `native` になっていない",
                     "`- key: FORWARD_HEADERS_STRATEGY` と `value: native` を認可サーバの envVars に書く",
                     "docs/deploy.md §2・§4／docs/test-rp.md §6.1／docs/harness.md §7.23");
+        }
+    }
+
+    @Test
+    void PostgreSQLでは全部の表のRLSを有効にする() throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest");
+        checkRls(SCHEMA, read(SCHEMA), SCHEMA_PG, read(SCHEMA_PG), MAIN_PROPERTIES, read(MAIN_PROPERTIES), v);
+        v.assertNone();
+    }
+
+    /**
+     * Supabase の Data API から表を見えなくする2枚目の壁（docs/deploy.md §4）。テストの H2 では流れないので字面で見る：
+     * `schema.sql` で作る表すべてに `schema-postgresql.sql` の `ALTER TABLE 名前 ENABLE ROW LEVEL SECURITY` がある／
+     * 既定の properties で platform が postgresql で、`schema-locations` が `schema.sql` から始まり platform の SQL も読む。
+     * 表を足して書き忘れる・設定の行を消すと、既にある DB では起動も通って黙って壁が1枚になる。
+     */
+    static void checkRls(Path schema, String schemaText, Path pg, String pgText, Path props, String propsText, Violations v) {
+        Matcher m = CREATE_TABLE.matcher(schemaText);
+        while (m.find()) {
+            String table = m.group(1);
+            Pattern enable = Pattern.compile("(?im)^\\s*ALTER TABLE\\s+" + Pattern.quote(table) + "\\s+ENABLE ROW LEVEL SECURITY\\s*;");
+            if (!enable.matcher(pgText).find()) {
+                v.add(pg, 1, null, RLS, "表 `" + table + "`（" + schema + ":" + lineOf(schemaText, m.start()) + "）の RLS を有効にしていない",
+                        "`ALTER TABLE " + table + " ENABLE ROW LEVEL SECURITY;` を足す", "docs/deploy.md §4／docs/harness.md §7.23");
+            }
+        }
+        if (!Pattern.compile("(?m)^spring\\.sql\\.init\\.platform=postgresql\\s*$").matcher(propsText).find()
+                || !Pattern.compile("(?m)^spring\\.sql\\.init\\.schema-locations=classpath:schema\\.sql,\\S*schema-\\$\\{spring\\.sql\\.init\\.platform\\}\\.sql\\s*$")
+                        .matcher(propsText).find()) {
+            v.add(props, 1, null, RLS, "既定の properties で、PostgreSQL だけの SQL（RLS）を schema.sql の後に流す設定が無い",
+                    "`spring.sql.init.platform=postgresql` と `spring.sql.init.schema-locations=classpath:schema.sql,optional:classpath:schema-${spring.sql.init.platform}.sql` を書く",
+                    "docs/deploy.md §2・§4／docs/harness.md §7.23");
         }
     }
 
@@ -271,6 +316,39 @@ class DocsSyncRulesTest {
         return v.ruleIds();
     }
 
+    private static final String SCHEMA_SAMPLE = "CREATE TABLE IF NOT EXISTS users (\n  id int\n);\ncreate table if not exists user_credentials (\n);\n";
+    private static final String PG_SAMPLE = "-- コメント\nALTER TABLE users ENABLE ROW LEVEL SECURITY;\nALTER TABLE user_credentials ENABLE ROW LEVEL SECURITY;\n";
+    private static final String PROPS_SAMPLE = "spring.sql.init.platform=postgresql\n"
+            + "spring.sql.init.schema-locations=classpath:schema.sql,optional:classpath:schema-${spring.sql.init.platform}.sql\n";
+
+    private static List<String> rlsHits(String schema, String pg, String props) {
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkRls(SCHEMA, schema, SCHEMA_PG, pg, MAIN_PROPERTIES, props, v);
+        return v.ruleIds();
+    }
+
+    @Test
+    void 全部の表のRLSを有効にしていれば当たらない() {
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE, PROPS_SAMPLE)).isEmpty();
+    }
+
+    @Test
+    void RLSの書き忘れや流す設定の欠けがあれば当たる() {
+        // 表を足して書き忘れる（小文字の create table も表とみなす）
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE.replace("ALTER TABLE user_credentials ENABLE ROW LEVEL SECURITY;\n", ""), PROPS_SAMPLE))
+                .containsExactly(RLS);
+        // 名前が前だけ同じ表（users と users_x）を取り違えない
+        assertThat(rlsHits(SCHEMA_SAMPLE + "CREATE TABLE IF NOT EXISTS users_x (\n);\n", PG_SAMPLE, PROPS_SAMPLE)).containsExactly(RLS);
+        // コメントにしただけ
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE.replace("ALTER TABLE users", "-- ALTER TABLE users"), PROPS_SAMPLE)).containsExactly(RLS);
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE, PROPS_SAMPLE.replace("spring.sql.init.platform=postgresql\n", ""))).containsExactly(RLS);
+        // Spring の既定の順番（platform の SQL が先）に戻す・platform の SQL を読まない
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE, PROPS_SAMPLE.replaceAll("schema-locations=.*", "schema-locations=classpath:schema-postgresql.sql,classpath:schema.sql")))
+                .containsExactly(RLS);
+        assertThat(rlsHits(SCHEMA_SAMPLE, PG_SAMPLE, PROPS_SAMPLE.replaceAll("schema-locations=.*", "schema-locations=classpath:schema.sql")))
+                .containsExactly(RLS);
+    }
+
     @Test
     void renderyamlの決めた形なら当たらない() {
         assertThat(renderHits(RENDER_SAMPLE)).isEmpty();
@@ -283,6 +361,11 @@ class DocsSyncRulesTest {
         assertThat(renderHits(RENDER_SAMPLE + "      - key: JWT_SIGNING_KEY\n")).containsExactly(RENDER);
         // sync: true（値をファイルから取る）は画面で入れる形ではない
         assertThat(renderHits(RENDER_SAMPLE.replace("sync: false", "sync: true"))).containsExactly(RENDER);
+        // 字面で読めない書き方は、黙って見逃さずに当たる（行末のコメント・key が先頭でない・dash の後の空白が2つ・1行の形）
+        assertThat(renderHits(RENDER_SAMPLE.replace("- key: DB_PASSWORD\n", "- key: DB_PASSWORD  # 秘密\n"))).containsExactly(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE + "      - value: hunter2\n        key: JWT_SIGNING_KEY\n")).contains(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE.replace("- key: DB_PASSWORD", "-   key: DB_PASSWORD"))).containsExactly(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE + "      - { key: JWT_SIGNING_KEY, value: x }\n")).containsExactly(RENDER);
     }
 
     @Test

@@ -169,6 +169,16 @@
       "tests": "CloudSettingsTest",
       "why": "SPA のクライアントの redirect_uri が設定の origin に追いつかないと、クラウドの SPA が認可の応答を受け取れない（手元の戻り先が残る）",
       "from": "クラウドに置く PR の reviewer の指摘（戻り先のカナリアが無い）＝docs/harness.md §7.23"
+    },
+    {
+      "id": "rls-sql-runs-on-postgresql",
+      "file": "src/main/resources/application.properties",
+      "find": "spring.sql.init.platform=postgresql\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "DocsSyncRulesTest",
+      "why": "platform の行が無いと RLS の SQL が流れず、既にある DB では起動も通って黙って Data API からの壁が1枚になる",
+      "from": "クラウドに置く PR の reviewer 2周目の指摘＝docs/harness.md §7.23"
     }
   ]
 }
