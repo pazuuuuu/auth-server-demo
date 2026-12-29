@@ -153,7 +153,8 @@ public final class SigningKeys {
         List<byte[]> blocks = new ArrayList<>();
         while (m.find()) {
             if (!type.equals(m.group(1))) {
-                throw new IllegalStateException("expected PEM type " + type + " but found " + m.group(1));
+                throw new IllegalStateException(name + ": expected PEM type " + type + " but found " + m.group(1)
+                        + convertHint(type, m.group(1)));
             }
             blocks.add(Base64.getMimeDecoder().decode(m.group(2)));
         }
@@ -172,12 +173,13 @@ public final class SigningKeys {
         List<String> hints = new ArrayList<>();
         String begin = "-----BEGIN " + type + "-----";
         String end = "-----END " + type + "-----";
+        // 型名まで含めて見る。裸の BEGIN・END だと、base64 の本体に偶然ある並びに当たる（本体に空白は入らない）
         if (!normalized.contains(begin)) {
-            hints.add(normalized.contains("BEGIN") ? "the line " + begin + " is altered (it needs five ASCII hyphens on each side)"
+            hints.add(normalized.contains("BEGIN " + type) ? "the line " + begin + " is altered (it needs five ASCII hyphens on each side)"
                     : "the first line " + begin + " is missing (the value may not be the key at all)");
         }
         if (!normalized.contains(end)) {
-            hints.add(normalized.contains("END") ? "the line " + end + " is altered (it needs five ASCII hyphens on each side)"
+            hints.add(normalized.contains("END " + type) ? "the line " + end + " is altered (it needs five ASCII hyphens on each side)"
                     : "the last line " + end + " is missing");
         }
         if (normalized.chars().anyMatch((c) -> c > 0x7E)) {
@@ -189,5 +191,19 @@ public final class SigningKeys {
             hints.add("there are characters other than base64 between the BEGIN and END lines");
         }
         return hints.isEmpty() ? "" : ": " + String.join("; ", hints);
+    }
+
+    /** 正しい形のまま種類だけ違う、ありがちな取り違えに、変換のコマンドを添える。 */
+    static String convertHint(String expected, String found) {
+        if (!"PRIVATE KEY".equals(expected)) {
+            return "";
+        }
+        if ("RSA PRIVATE KEY".equals(found)) {
+            return ". Convert the PKCS#1 key to PKCS#8: openssl pkcs8 -topk8 -nocrypt -in key.pem -out signing-key.pem";
+        }
+        if ("ENCRYPTED PRIVATE KEY".equals(found)) {
+            return ". Decrypt it to an unencrypted PKCS#8 key: openssl pkcs8 -in key.pem -out signing-key.pem";
+        }
+        return "";
     }
 }

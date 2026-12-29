@@ -36,7 +36,7 @@ v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し
    - Data API を使わない設定にする（§4 の守り）
    - SQL エディタで `select tablename, tableowner, rowsecurity from pg_tables where schemaname = 'public';` を流し、表がもうあれば持ち主が `postgres`（アプリがつなぐ役割）であることを見る。違うと、起動のたびに RLS を有効にする所で止まる
    - 画面上の「Connect」から **Session pooler** の接続先を見る（ホスト・ポート 5432・利用者 `postgres.<プロジェクトの ref>`）。直接の接続先（`db.<ref>.supabase.co`）は IPv6 だけで、Render からは届かない
-   - DB のパスワードが分からなければ、設定画面で作り直す
+   - DB のパスワードが分からなければ、「Connect」の画面の「Reset database password」で作り直す（Render の起動で `password authentication failed` ならこれ＝§8）
 2. **署名鍵**を手元で作る：`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-key.pem`。`head -1 signing-key.pem` が `-----BEGIN PRIVATE KEY-----` なら正しい形。中身を Render に貼った後、ファイルは手元で消すか安全な所に置く
    - **メモのアプリ・テキストエディタを通さない**。`-` が長いダッシュに変わる・最初か最後の行が欠けることがある（§8）。ターミナルから直接クリップボードへ写す（Mac：`awk 'NF {printf "%s\\n", $0}' signing-key.pem | pbcopy`＝改行を文字どおりの `\n` にした1行。アプリはこれも読む）。**写した後は、ほかのものをコピーせずにすぐ貼る**（チャットのコマンドなどをコピーすると上書きされる）
 3. **Render**：GitHub と連携し、New → Blueprint でこのリポジトリを選ぶ（`render.yaml` を読む）。聞かれる値：
@@ -95,6 +95,6 @@ v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し
 | 起動で `no PEM block of type PRIVATE KEY found` | 鍵をメモのアプリから写した。2回目は、クリップボードに入れた後にコマンドの文字をコピーし、鍵が上書きされた | ターミナルから直接写して、すぐ貼る（§3 の 2.）。メッセージに、何が違うか（BEGIN・END の行が無い・ASCII でない文字・base64 でない文字）を添えるようにした（値は出さない。`SigningKeysTest`） |
 
 - 確かめられたこと：Render の上での `docker build`（手元では Maven Central に届かず確かめられなかった）が通った。build は約1分、起動はおよそ1分（Spring の準備に約40秒）。起動の途中の `No open ports detected, continuing to scan...` は、待ち受けを始める前の知らせで、問題ない
-- §6 の確かめ（2026-12-29）：`issuer` が `APP_ISSUER` と同じ／`/` のリダイレクト先が `https://…/login`（Render のプロキシのヘッダーを `native` で信じている）／SPA の origin に CORS を許す／SPA に認可サーバの URL が埋め込まれている／`/callback` が 200／管理用ポートは外から届かない／`/actuator/prometheus` は外からはログインの画面に回される／Supabase の8つの表すべてで `rowsecurity = true`／スマホのブラウザで SPA からログインの画面まで開けた
+- §6 の確かめ（2026-12-29）：anon キーで Data API（`/rest/v1/<表>`）を呼んでも、どの表も中身が返らない（503。1枚目の壁）／`issuer` が `APP_ISSUER` と同じ／`/` のリダイレクト先が `https://…/login`（Render のプロキシのヘッダーを `native` で信じている）／SPA の origin に CORS を許す／SPA に認可サーバの URL が埋め込まれている／`/callback` が 200／管理用ポートは外から届かない／`/actuator/prometheus` は外からはログインの画面に回される／Supabase の8つの表すべてで `rowsecurity = true`／スマホのブラウザで SPA からログインの画面まで開けた
 - 前の版の表が残っていた（`users` に内部 ID の列が無い4つの表）。起動のときに足りない表と列を作り、内部 ID を入れた（`InternalUserIdMigration`。表は空だった）
 - Supabase の画面：スマホの幅では「Connect」の文字が出ず、プロジェクト名の右のプラグの絵のボタンになる。「Shared pooler」のポート 5432 が Session pooler（IPv4）

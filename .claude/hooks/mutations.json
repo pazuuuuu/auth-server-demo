@@ -179,6 +179,16 @@
       "tests": "DocsSyncRulesTest",
       "why": "platform の行が無いと RLS の SQL が流れず、既にある DB では起動も通って黙って Data API からの壁が1枚になる",
       "from": "クラウドに置く PR の reviewer 2周目の指摘＝docs/harness.md §7.23"
+    },
+    {
+      "id": "signing-key-error-hides-value",
+      "file": "src/main/java/com/example/authserver/config/SigningKeys.java",
+      "find": "+ pemHints(normalized, type)",
+      "replace": "+ pemHints(normalized, type) + normalized.substring(Math.min(30, normalized.length()), Math.min(60, normalized.length()))",
+      "runner": "maven",
+      "tests": "SigningKeysTest",
+      "why": "形が崩れた鍵のメッセージに値の一部（本体の1行より短い30文字）を足しても気づけないと、起動のログ（Render の画面）に秘密鍵の断片が残る",
+      "from": "クラウドに置いて分かったことの PR の reviewer の指摘＝docs/harness.md §7.24"
     }
   ]
 }

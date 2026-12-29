@@ -95,21 +95,47 @@ class SigningKeysTest {
         // メモのアプリが - を長いダッシュに変えた
         assertThatThrownBy(() -> SigningKeys.load(pem.replace("-----", "—--"), "", false))
                 .hasMessageStartingWith("JWT_SIGNING_KEY: no PEM block").hasMessageContaining("is altered")
-                .hasMessageContaining("non-ASCII").hasMessageNotContaining(body);
+                .hasMessageContaining("non-ASCII").hasMessageNotContaining(body)
+                .satisfies(SigningKeysTest::hasNoKeyMaterial);
         // 最初の行が欠けた
         assertThatThrownBy(() -> SigningKeys.load(pem.substring(pem.indexOf('\n') + 1), "", false))
-                .hasMessageContaining("the first line -----BEGIN PRIVATE KEY----- is missing").hasMessageNotContaining(body);
+                .hasMessageContaining("the first line -----BEGIN PRIVATE KEY----- is missing").hasMessageNotContaining(body)
+                .satisfies(SigningKeysTest::hasNoKeyMaterial);
         // 最後の行が欠けた
         assertThatThrownBy(() -> SigningKeys.load(pem.substring(0, pem.indexOf("-----END")), "", false))
-                .hasMessageContaining("the last line -----END PRIVATE KEY----- is missing").hasMessageNotContaining(body);
+                .hasMessageContaining("the last line -----END PRIVATE KEY----- is missing").hasMessageNotContaining(body)
+                .satisfies(SigningKeysTest::hasNoKeyMaterial);
         // クリップボードが別の文字で上書きされた（鍵ではない）
         assertThatThrownBy(() -> SigningKeys.load("pbpaste | tail -c 30", "", false))
                 .hasMessageContaining("may not be the key at all").hasMessageContaining("is missing");
         // BEGIN と END の間に base64 でない文字が入った
         assertThatThrownBy(() -> SigningKeys.load(pem.replace(body, body.substring(0, 10) + "\\r" + body.substring(10)), "", false))
-                .hasMessageContaining("other than base64").hasMessageNotContaining(body);
+                .hasMessageContaining("other than base64").hasMessageNotContaining(body)
+                .satisfies(SigningKeysTest::hasNoKeyMaterial);
+        // 本体に END という並びがあっても、END の行が欠けたなら「欠けた」と言う（2026-12-29 reviewer R1）
+        assertThatThrownBy(() -> SigningKeys.load("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCENDKcwggSjAgEAAoIBAQC\n", "", false))
+                .hasMessageContaining("the last line -----END PRIVATE KEY----- is missing").hasMessageNotContaining("is altered")
+                .satisfies(SigningKeysTest::hasNoKeyMaterial);
         // 旧鍵の公開鍵も、どの設定かを名前で示す
         assertThatThrownBy(() -> SigningKeys.load(pem, "not a pem", false)).hasMessageStartingWith("JWT_PREVIOUS_PUBLIC_KEYS: ");
+    }
+
+    @Test
+    void 種類違いの鍵では設定の名前と変換のコマンドを添える() {
+        String pkcs1 = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n";
+        String encrypted = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFHDBOBgkqhkiG\n-----END ENCRYPTED PRIVATE KEY-----\n";
+
+        assertThatThrownBy(() -> SigningKeys.load(pkcs1, "", false))
+                .hasMessageStartingWith("JWT_SIGNING_KEY: expected PEM type PRIVATE KEY but found RSA PRIVATE KEY")
+                .hasMessageContaining("openssl pkcs8 -topk8 -nocrypt").satisfies(SigningKeysTest::hasNoKeyMaterial);
+        assertThatThrownBy(() -> SigningKeys.load(encrypted, "", false))
+                .hasMessageContaining("found ENCRYPTED PRIVATE KEY").hasMessageContaining("openssl pkcs8 -in")
+                .satisfies(SigningKeysTest::hasNoKeyMaterial);
+    }
+
+    /** メッセージに鍵の一部らしい base64 の並び（16文字以上）が無い。固定の文言・設定の名前・コマンドは16文字に届かない。 */
+    private static void hasNoKeyMaterial(Throwable ex) {
+        assertThat(ex.getMessage()).doesNotContainPattern("[A-Za-z0-9+/]{16,}");
     }
 
     private static KeyPair generate(int bits) throws Exception {
