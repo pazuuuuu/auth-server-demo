@@ -55,6 +55,7 @@
 - テスト：`SignupTest`・`SignupCapTest`・`SignupDisabledTest`・`SignupRaceTest`・`SignupBehindProxyTest`・`SignupRateLimiterTest`・`PasswordValidationServiceTest`・実ブラウザでの通し（`e2e/tests/test-spa.spec.js`）
 - 変異のカナリア8件（`docs/harness.md` §7.26）
 - 本物の PostgreSQL 17 で、前の形の `users` の表から起動して確かめた
+- 約30日で自動で消す処理（「次の PR」とした分）：決めたとおりに入れた（`docs/deploy.md` §12）。テストは `SignupExpiryTest`・`SignupExpiryFlowTest`・`SignupExpiryScheduleTest`
 - 置いた後：2026-12-29 に、利用者がスマホから登録の画面で利用者を作れた。登録の画面で失敗を重ねると「Too many attempts」になった（`docs/deploy.md` §10.2）
 
 ## 関連

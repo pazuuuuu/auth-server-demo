@@ -499,6 +499,66 @@
       "tests": "LoginRateLimitTest",
       "why": "入れ直しの成功で予約を戻さないと、成功も失敗に数えられ、ふつうに使っている本人が締め出される（reviewer 2周目の Y1）",
       "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
+    },
+    {
+      "id": "expiry-waits-30-days",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "Duration.ofDays(30);",
+      "replace": "Duration.ofDays(0);",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "30日たっていない利用者まで消すと、画面の約束（約30日）より早くアカウントが消える",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-keeps-dev-users",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "\"DELETE FROM users WHERE username = ? AND id = ? AND signed_up_at IS NOT NULL AND signed_up_at < ?\",\n                username, id, cutoff);",
+      "replace": "\"DELETE FROM users WHERE username = ? AND id = ?\",\n                username, id);",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "選んだ後に登録し直された行や、条件に合わない行まで消す（消す直前に条件を確かめ直さない）",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-deletes-authorizations",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "        jdbc.update(\"DELETE FROM oauth2_authorization WHERE principal_name = ?\", id);\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "認可の記録を残すと、消した利用者のリフレッシュトークンが期限まで使える",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-deletes-passkeys",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "        jdbc.update(\"DELETE FROM user_entities WHERE name = ?\", id);\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "パスキーの利用者を残すと、消したはずの利用者の行が残り続ける（個人に結びつく行を約束どおり消さない）",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-deletes-reset-tokens",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "        jdbc.update(\"DELETE FROM password_reset_token WHERE username = ?\", username);\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "再設定のトークンは利用者名で引くので、残すと、同じ名前で登録し直した別人のパスワードを変えられる",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-scheduled",
+      "file": "src/main/java/com/example/authserver/config/SignupExpirySchedule.java",
+      "find": "    @Scheduled(initialDelayString = \"PT1M\", fixedDelayString = \"PT1H\")\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "SignupExpiryScheduleTest",
+      "why": "予約しないと、テストは通っても本番では何も消さない",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
     }
   ]
 }
