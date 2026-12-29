@@ -279,6 +279,16 @@
       "tests": "DatabaseTlsTest",
       "why": "sslhostnameverifier を通すと、verify-full でもホスト名の確かめを飛ばせる",
       "from": "DB の接続を verify-full にする PR の reviewer 2周目の指摘＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-explains-sslmode-typos",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "+ \")\" + (mode == null ? typoHint(url) : \"\")",
+      "replace": "+ \")\"",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "sslmode の書き違い（`??`・全角・大文字）を「無い」とだけ言うと、Render のログから直す所が分からない（2026-12-29 に `??` で起きた）",
+      "from": "verify-full への切り替えで分かったことの PR＝docs/deploy.md §9"
     }
   ]
 }

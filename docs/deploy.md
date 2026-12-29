@@ -1,6 +1,6 @@
 # クラウドに置く（Render・Supabase）
 
-v0.3（2026-12-29。DB の接続を `verify-full` にした＝§4・§9。v0.2＝実際に置いて分かったこと＝§8・手順の直し・鍵の形が崩れたときのメッセージ。v0.1＝2026-12-28。認可サーバを Render の無料枠に Docker で、ブラウザだけで動くテスト用 RP（SPA）を静的サイトで置き、DB は Supabase。スマホのブラウザから試すため）。
+v0.4（2026-12-29。`verify-full` への切り替えの記録と、sslmode の書き違いのメッセージ＝§9。v0.3＝DB の接続を `verify-full` にした＝§4・§9。v0.2＝実際に置いて分かったこと＝§8・手順の直し・鍵の形が崩れたときのメッセージ。v0.1＝2026-12-28。認可サーバを Render の無料枠に Docker で、ブラウザだけで動くテスト用 RP（SPA）を静的サイトで置き、DB は Supabase。スマホのブラウザから試すため）。
 
 ## 1. 判断（2026-12-28 利用者）
 
@@ -115,11 +115,16 @@ v0.3（2026-12-29。DB の接続を `verify-full` にした＝§4・§9。v0.2�
 3. Live になれば、pooler の証明書を確かめてつながっている。止まれば、ログの `Caused by` を見る：
    - `PKIX path building failed`：pooler の証明書が、信頼する CA のものでない。Supabase の画面の「Download certificate」で今の CA を取り、`src/main/docker/` に足す
    - `verifyPeerName` で止まる：証明書のホスト名が、`DB_URL` のホストと合わない。Supabase の「Connect」の画面に出るホストか確かめる
-   - `DB_URL: sslmode must be verify-full`：1. が保存されていない
+   - `DB_URL: sslmode must be verify-full`：1. が保存されていないか、書き違い（後ろに `the URL mentions sslmode but the driver does not read it` と、違いそうな所が出る。§9.1）
    - `DB_URL: sslfactory must be …`・`DB_URL: sslhostnameverifier must not be set`：`DB_URL`（か Hikari の設定）に、証明書かホスト名の確かめを飛ばしうる設定がある。外す
    - `DB_URL: the TLS settings of … cannot be checked`：Hikari でない DataSource に替わっている。既定の Hikari に戻す
 
 止まったときの戻し方：`DB_URL` を `?sslmode=require` に戻して「Save only」にする（前の版が起き直しても動く。今の版は `require` では起動しないので、作り直しはしない）。CA か URL を直してから、もう一度 1. から行う。作り直しが失敗しても前に Live だった版が動き続ける、というのも書き手の理解で、確かめていない。
 
-2026-12-29 の切り替えでは、1. を PR を作る前に済ませた（この節を書く前）。
+### 9.1 2026-12-29 の切り替えの記録
+
+- 1. を PR を作る前に済ませた（この節を書く前）。マージまでの約20分のあいだに、前の版が起動できなくなることは無かった（その間に止まって起き直したかは分からない）
+- マージ後の作り直しは `DB_URL: sslmode must be verify-full (it is not set)` で止まった。`?sslmode=require` の `sslmode=require` だけを置き換えて、`postgres??sslmode=…` と `?` が2つになっていた（ドライバは2つ目の `?` を名前の一部として読むので、`?sslmode` という別の設定になる）。**作り直しが失敗しても、前に Live だった版が動き続けた**（外から 200。§9 の「確かめていない」はここで確かめられた。Save only の値を前の版が起き直しで使うかは、まだ確かめていない）
+- `?` を1つに直して「Save, rebuild, and deploy」→ Live。新しい版は `verify-full` でなければ起動せず、起動のときに表の作成と移行で DB を使うので、**本物の Supabase の pooler と、`Supabase Root 2021 CA` の証明書・ホスト名の確かめで、つながった**ことになる
+- そこで、URL に `sslmode` と書いてあるのにドライバが読めないとき、何が違いそうか（`?` が2つ・`?` が無い・全角の文字・空白・大文字）をメッセージに添えるようにした（`DatabaseTls.typoHint`・`DatabaseTlsTest`。URL は出さない）
 

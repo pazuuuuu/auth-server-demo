@@ -78,6 +78,25 @@ class DatabaseTlsTest {
     }
 
     @Test
+    void sslmodeの書き違いは何が違いそうかを添える_URLは出さない() {
+        String vf = "sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory";
+        String[][] cases = {
+                {HOST + "??" + vf, "'?' appears twice"}, // 2026-12-29 に Render で起きた形
+                {HOST + "&" + vf, "no '?' before the settings"},
+                {HOST + "？" + vf, "non-ASCII"},
+                {HOST + "? " + vf, "spaces"},
+                {HOST + "?SSLMODE=verify-full", "lowercase sslmode"},
+        };
+        for (String[] c : cases) {
+            assertThat(DatabaseTls.problem(c[0])).as(c[0]).startsWith("DB_URL: sslmode must be verify-full (it is not set)")
+                    .contains("the URL mentions sslmode but the driver does not read it").contains(c[1])
+                    .doesNotContain("pooler.example.com").doesNotContain("DefaultJavaSSLFactory&");
+        }
+        // sslmode と書いていなければ、ただ「無い」と言う
+        assertThat(DatabaseTls.problem(HOST)).doesNotContain("mentions sslmode");
+    }
+
+    @Test
     void メッセージにURLやパスワードを出さない() {
         String url = HOST + "?user=postgres.abcdefghij&password=s3cret-pass&sslmode=require";
         assertThat(DatabaseTls.problem(url)).contains("'require'").doesNotContain("s3cret-pass")
