@@ -72,7 +72,7 @@
 | `config/management-port` | （v0.6）既定の `application.properties` に `management.server.port` を書く（actuator を利用者向けのポートに出さない）。実行時も、管理用ポートが無い・同じなら起動しない（`MetricsConfig`） | 同上 | 0 | プロパティ（ファイル単位） |
 | `db/rls-all-tables` | （v0.29）`schema.sql` で作る表（`CREATE TABLE IF NOT EXISTS 名前`）すべてに、`schema-postgresql.sql` の `ALTER TABLE 名前 ENABLE ROW LEVEL SECURITY;` がある。既定の properties で `spring.sql.init.platform=postgresql`、`schema-locations` が `classpath:schema.sql,` から始まり `schema-${spring.sql.init.platform}.sql` も読む。（限界）SQL が PostgreSQL で通るかは見ない（手元の PostgreSQL で確かめた＝`docs/deploy.md` §4） | Supabase の Data API から表が見える（表を足して書き忘れる・設定の行を消すと、既にある DB では起動も通って黙って壁が1枚になる） | 0 | 文書（`DocsSyncRulesTest`） |
 | `db/ca-in-image` | （v0.31）`Dockerfile` の最後の `FROM`（動かす像）で、`USER` を替える前に `src/main/docker/supabase-root-2021.crt` を `COPY` し、`RUN keytool -importcert … -cacerts -file <COPY の行き先>` で足す。そのファイルが CA の X.509 証明書で、期限まで 180 日以上ある。（限界）Supabase が今その CA で署名しているかは見ない（置いた後の起動で分かる＝`docs/deploy.md` §9）。`Dockerfile` を字面で読む（`RUN` の行の続き `\` は見ない） | `verify-full` の起動が、置いた後で初めて止まる（`Dockerfile` は CI で作らない）／CA の期限切れに気づかない | 0 | 文書（`DocsSyncRulesTest`） |
-| `config/render-env` | （v0.29）`render.yaml` の環境変数は、値を書いてよいもの（`PLAIN_VALUES`＝`FORWARD_HEADERS_STRATEGY`・`NODE_VERSION`）だけ `value:`、ほかは `sync: false` か `generateValue: true`。認可サーバの `FORWARD_HEADERS_STRATEGY` は `native`。（限界）`- key:` の行を字面で読む。読めない書き方（行末のコメント・`key` が先頭でない・1行の `{ key: … }` など）は、黙って見逃さずに当たる（直し方は `- key: 名前` だけの行にする）。`native` がどのサービスにあるかは見ない。`fromService` などの Render の別の入れ方も当たる（使うときに規約を広げる） | 公開のリポジトリに秘密を書く新しい口（`secret/hardcoded` は `src/main` だけを見る）・プロキシの背後でパスキーのログインが RP に戻らない（`docs/test-rp.md` §6.1） | 0 | 文書（`DocsSyncRulesTest`。Stop フックは `render.yaml` だけの変更では流れないので、`/pre-pr` と CI で捕まえる） |
+| `config/render-env` | （v0.29）`render.yaml` の環境変数は、値を書いてよいもの（`PLAIN_VALUES`＝`FORWARD_HEADERS_STRATEGY`・`CLIENT_IP_HEADER`・`NODE_VERSION`）だけ `value:`、ほかは `sync: false` か `generateValue: true`。認可サーバの `FORWARD_HEADERS_STRATEGY` は `native`、`CLIENT_IP_HEADER` は `CF-Connecting-IP`（v0.33）。既定の properties に `server.tomcat.remoteip.remote-ip-header=${CLIENT_IP_HEADER:}` の行がある（行頭から・既定は空。v0.33）。（限界）`- key:` の行を字面で読む。読めない書き方（行末のコメント・`key` が先頭でない・1行の `{ key: … }` など）は、黙って見逃さずに当たる（直し方は `- key: 名前` だけの行にする）。`native` がどのサービスにあるかは見ない。`fromService` などの Render の別の入れ方も当たる（使うときに規約を広げる） | 公開のリポジトリに秘密を書く新しい口（`secret/hardcoded` は `src/main` だけを見る）・プロキシの背後でパスキーのログインが RP に戻らない（`docs/test-rp.md` §6.1） | 0 | 文書（`DocsSyncRulesTest`。Stop フックは `render.yaml` だけの変更では流れないので、`/pre-pr` と CI で捕まえる） |
 | `web/frame-options-disable` | （v0.11）`X-Frame-Options`（`headers`・`frameOptions`）を外さない。`headers` 全体を外す・`defaultsDisabled()` も同じ（`defaultsDisabled()` の後で `frameOptions` を足し直すなら `rules:allow` と理由）。同じサイトの枠だけ許すなら `sameOrigin()` | RFC 6749 §10.13（ログイン・同意の画面のクリックジャッキング） | 0 | 文字列 |
 | `docs/ci-steps` | （v0.27）CI の記録の段（`harness_events.py ci --steps "名前=…"`。何か所あっても全部）の名前が、§2（見出しが `## 2.` で始まる節）の中の `harness-events` と `failed_steps` を含む表の行に `` `名前` `` で書かれている。（限界）行のどこかにあれば通るので、段でない `` `build` `` などと同じ名前の段は見分けない。docs にあって CI から消えた段は見ない | 段を足したのに docs に書き忘れると、レポートの `failed_steps` の名前をたどれない（§7.21。PR #18 で reviewer が見つけた形） | 0 | 文書（`DocsSyncRulesTest`。Stop フックは `src/`・`pom.xml` の変更でしか流れないので、ci.yml・docs だけの変更は `/pre-pr` と CI で捕まえる） |
 | `docs/version-sync` | （v0.27）CLAUDE.md で `` `docs/X.md` `` の後に書いた版の要約（同じ行の最初の `vN.M＝`）が、その docs の先頭の数行の版と同じ。同じ docs を指す行は全部見る。参照の後ろは、次の `` `docs/ `` の参照の手前まで。要約を見つけた行が `MIN_SUMMARIES`（3）より少なければ落ちる（`＝` を落とすなど書き方がずれて、黙って何も見なくなるのを防ぐ）。節の版の注記（`§7.11（v0.17）`）・ライブラリの版は要約ではないので見ない。直し方は「どちらが正しいかを確かめて合わせる」（docs の版の上げ忘れもありうる） | docs の版を上げて CLAUDE.md を直し忘れると、CLAUDE.md を読むエージェントが古い版を前提にする（§7.21。PR #4 で reviewer が見つけた形） | 0 | 文書（`DocsSyncRulesTest`。Stop フックは docs だけの変更では流れないので、`/pre-pr` と CI で捕まえる） |
@@ -715,12 +715,18 @@ docs のずれ（28件）のうち、字面で捕まえられたのは2件だけ
 
 ### 7.27 登録の回数制限の送り元を Cloudflare のヘッダーから取る（v0.33・2026-12-29）
 
-§7.26 で「見張らないもの」にした「Render の背後で送り元が正しく分かれるか」を、置いた後に確かめて穴が見つかった。Render の前の Cloudflare の中継のアドレスで数えていて、回数制限がほぼ効いていなかった（`docs/deploy.md` §10.2。判断は案A＝`CF-Connecting-IP`）。
+§7.26 で「見張らないもの」にした「Render の背後で送り元が正しく分かれるか」を、置いた後に確かめた。失敗する送信を12回しても 429 にならなかった。Render の前に Cloudflare があることは確かめたが、作業用の環境の出口のアドレスも要求ごとに変わるので、原因は決めきれていない（`docs/deploy.md` §10.2）。どちらでも正しく数えられるよう、送り元を Cloudflare が入れる `CF-Connecting-IP` から取る（判断は案A）。
 
-- テストでは見つけられなかった：テストの Tomcat は、利用者がつなぐ相手のプロキシが1段だけの形で確かめていた。前にもう1段、信じていない中継がある形は、置いてから分かった。§10.1 の確かめを「置いた後にする」と書いておいたことで見つかった
+- テストでは見つけられなかった：テストの Tomcat は、利用者がつなぐ相手のプロキシが1段だけの形で確かめていた。前にもう1段、信じていない中継がある形は、置いてから気づいた。§10.1 の確かめを「置いた後にする」と書いておいたことで気づいた
+- 確かめ方の穴：作業用の環境は出口のアドレスが変わるので、回数を数える確かめに向かない。置いた後の確かめをスマホからに直した（reviewer の指摘 Y1）
+- reviewer 1周目（🔴1・🟡3）で直したこと：
+  - R1：送り元のヘッダーの設定の既定を `X-Forwarded-For` にしていたので、`FORWARD_HEADERS_STRATEGY=none` の所でも Tomcat がプロキシのヘッダーを信じていた（Spring Boot は、この設定が空でなければ none でも Tomcat に信じさせる）。既定を空にし、本物の Tomcat で「none なら信じない」を見る `SignupWithoutProxyTest` を足した（直す前の既定で落ちることを確かめた）
+  - Y1：上の原因と確かめ方を `docs/deploy.md` §10.2 で直した
+  - Y2：properties の確かめも規約 `config/render-env` の ID で出し、見本（当たる・当たらない）を足した。§3 の表も直した
+  - Y3：`SignupController` のコメントを、ヘッダー名を決め打ちしない書き方にした
 - センサー：`SignupBehindCloudflareTest`（中継が変わっても同じ利用者として数える・別の利用者は別に数える）。設定を外すと落ちることを手で確かめた
-- 規約 `config/render-env` を広げた：`render.yaml` の `CLIENT_IP_HEADER` が `CF-Connecting-IP` であること・`application.properties` がそれを Tomcat に渡す行（行頭から。コメントにすると当たる）。テストの properties は本番のものを読まないので、どちらも字面で見る
-- 変異のカナリア（§7.22）に2件：`render.yaml` の行を消す・`application.properties` の行をコメントにする。`run --only` で2件とも捕まった（1件目の確かめは、コメントにした行も含むと通ってしまったので、行頭から見る形に直した）。全部で40件
+- 規約 `config/render-env` を広げた：`render.yaml` の `CLIENT_IP_HEADER` が `CF-Connecting-IP` であること・`application.properties` がそれを Tomcat に渡す行（行頭から・既定は空。コメントにする・既定に値を入れると当たる）。テストの properties は本番のものを読まないので、どちらも字面で見る
+- 変異のカナリア（§7.22）に2件：`render.yaml` の行を消す・`application.properties` の既定に `X-Forwarded-For` を入れる。全部で40件
 - 見張らないもの：Cloudflare が利用者の書いた `CF-Connecting-IP` を上書きすること（置いた後に確かめる＝`docs/deploy.md` §10.2）
 
 ## 8. 段階3：収集ルーチンと週次レポート（v0.10・2026-12-11）

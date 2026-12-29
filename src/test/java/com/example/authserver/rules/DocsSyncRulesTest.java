@@ -166,10 +166,26 @@ class DocsSyncRulesTest {
     }
 
     @Test
-    void 送り元のヘッダーはCLIENT_IP_HEADERで渡せる() throws IOException {
-        // テストの properties は本番のものを読まないので、設定の行を消しても SignupBehindCloudflareTest は落ちない。字面で見る（docs/deploy.md §10.2）
-        assertThat(read(MAIN_PROPERTIES)).as("render.yaml の CLIENT_IP_HEADER を Tomcat に渡す行")
-                .containsPattern("(?m)^server\\.tomcat\\.remoteip\\.remote-ip-header=\\$\\{CLIENT_IP_HEADER:X-Forwarded-For}\\s*$");
+    void 送り元のヘッダーはCLIENT_IP_HEADERで渡し既定は空() throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest");
+        checkClientIpProperty(MAIN_PROPERTIES, read(MAIN_PROPERTIES), v);
+        v.assertNone();
+    }
+
+    private static final Pattern CLIENT_IP_LINE =
+            Pattern.compile("(?m)^server\\.tomcat\\.remoteip\\.remote-ip-header=\\$\\{CLIENT_IP_HEADER:}\\s*$");
+
+    /**
+     * 既定の properties が、render.yaml の `CLIENT_IP_HEADER` を Tomcat に渡し、既定は空であること（docs/deploy.md §10.2）。
+     * テストの properties は本番のものを読まないので、行を消しても SignupBehindCloudflareTest は落ちない。既定を空でない値にすると、
+     * `FORWARD_HEADERS_STRATEGY=none` の所でも Tomcat がプロキシのヘッダーを信じる（SignupWithoutProxyTest は設定を自分で渡す）。だから字面で見る。
+     */
+    static void checkClientIpProperty(Path file, String text, Violations v) {
+        if (!CLIENT_IP_LINE.matcher(text).find()) {
+            v.add(file, 1, null, RENDER, "`server.tomcat.remoteip.remote-ip-header=${CLIENT_IP_HEADER:}` の行が無い（行頭から。既定は空）",
+                    "この形の行を書く。既定に値を入れると none の所でもプロキシのヘッダーを信じる",
+                    "docs/deploy.md §10.2／docs/harness.md §7.27");
+        }
     }
 
     @Test
@@ -460,6 +476,21 @@ class DocsSyncRulesTest {
         assertThat(renderHits(RENDER_SAMPLE.replace("value: native", "value: none"))).containsExactly(RENDER);
         assertThat(renderHits(RENDER_SAMPLE.replace("      - key: FORWARD_HEADERS_STRATEGY\n        value: native\n", "")))
                 .containsExactly(RENDER);
+    }
+
+    private static List<String> clientIpHits(String props) {
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkClientIpProperty(MAIN_PROPERTIES, props, v);
+        return v.ruleIds();
+    }
+
+    @Test
+    void 送り元のヘッダーの設定の行が無いか既定が空でなければ当たる() {
+        String line = "server.tomcat.remoteip.remote-ip-header=${CLIENT_IP_HEADER:}\n";
+        assertThat(clientIpHits("a=b\n" + line)).isEmpty();
+        assertThat(clientIpHits("a=b\n# " + line)).containsExactly(RENDER);
+        assertThat(clientIpHits("a=b\n")).containsExactly(RENDER);
+        assertThat(clientIpHits(line.replace("${CLIENT_IP_HEADER:}", "${CLIENT_IP_HEADER:X-Forwarded-For}"))).containsExactly(RENDER);
     }
 
     @Test

@@ -40,7 +40,8 @@ public class SignupController {
             @RequestParam(name = "confirmPassword", defaultValue = "") String confirmPassword,
             HttpServletRequest request, HttpServletResponse response, Model model) {
         requireEnabled();
-        // 送り元は Tomcat が決めたもの（プロキシの背後では X-Forwarded-For から＝server.forward-headers-strategy）。ヘッダーを自分では読まない
+        // 送り元は Tomcat が決めたもの（プロキシの背後では server.tomcat.remoteip.remote-ip-header のヘッダーから。Render では CF-Connecting-IP＝
+        // docs/deploy.md §10.2）。ヘッダーを自分では読まない
         SignupService.Result result = signupService.signUp(SignupRateLimiter.clientKey(request.getRemoteAddr()),
                 username, password, confirmPassword);
         if (result.outcome() == SignupService.Outcome.CREATED) {

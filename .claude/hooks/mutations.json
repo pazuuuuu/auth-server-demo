@@ -393,11 +393,11 @@
     {
       "id": "client-ip-header-reaches-tomcat",
       "file": "src/main/resources/application.properties",
-      "find": "server.tomcat.remoteip.remote-ip-header=${CLIENT_IP_HEADER:X-Forwarded-For}",
-      "replace": "# server.tomcat.remoteip.remote-ip-header=${CLIENT_IP_HEADER:X-Forwarded-For}",
+      "find": "server.tomcat.remoteip.remote-ip-header=${CLIENT_IP_HEADER:}",
+      "replace": "server.tomcat.remoteip.remote-ip-header=${CLIENT_IP_HEADER:X-Forwarded-For}",
       "runner": "maven",
       "tests": "DocsSyncRulesTest",
-      "why": "render.yaml に CLIENT_IP_HEADER があっても Tomcat に渡らなければ、Cloudflare の中継のアドレスで数える",
+      "why": "既定に値を入れると FORWARD_HEADERS_STRATEGY=none の所でも Tomcat がプロキシのヘッダーを信じ、利用者が書いた X-Forwarded-For で数える（reviewer の指摘 R1）。行を消すと render.yaml の CLIENT_IP_HEADER が Tomcat に渡らない",
       "from": "docs/deploy.md §10.2・docs/harness.md §7.27"
     }
   ]

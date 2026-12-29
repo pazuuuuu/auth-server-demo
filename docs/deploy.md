@@ -156,9 +156,9 @@ v0.6（2026-12-29。登録の回数制限の送り元を Cloudflare の `CF-Conn
 
 §10.1 を確かめて分かったこと：
 
-- `X-Forwarded-For` を付けずに失敗する送信を12回しても、429 にならなかった（同じ接続で送っても同じ）。一方で `X-Forwarded-For` を付けた送信は、3回目で 429 になった
-- 作業用の環境から外へ出るアドレスは要求ごとに変わる（4つ見えた）が、それだけでは12回が全部通ることを説明できない
-- Render の前には Cloudflare があり、`X-Forwarded-For` の右端は Cloudflare の中継（edge）のアドレスになる。Tomcat は Cloudflare のアドレスを信じるプロキシとして知らないので、中継のアドレスを送り元にしていた。中継は要求ごとに変わるので、回数制限は「中継ごとに10回」に弱まっていた。全体の上限（100人）は効いていた
+- 作業用の環境から、`X-Forwarded-For` を付けずに失敗する送信を12回した。429 にはならなかった（同じ接続で送っても同じ）。続けて `X-Forwarded-For: 203.0.113.N` の N を変えて3回送ると、3回目（通しで15回目）が 429 になった
+- ただし、作業用の環境から外へ出るアドレスは要求ごとに変わる（6回で4つ見えた）。12回が4つ以上の出口に分かれれば、どれも10回に届かないので、**この結果だけでは原因を決められない**（reviewer の指摘 Y1）。15回目の 429 も、出口のどれかが11回に届いたと読める。少なくとも、利用者が書いた `X-Forwarded-For` の値では数えていなかった（N を変えても 429 になった）
+- 応答のヘッダー（`server: cloudflare`・`cf-ray`）から、Render の前に Cloudflare があることは確かめた。Cloudflare の中継が `X-Forwarded-For` の右端に入ると、Tomcat はそれを信じるプロキシとして知らないので、中継のアドレスで数えることになる。どちらの読み方でも、送り元を Cloudflare が入れる利用者のアドレスから取れば正しく数えられる
 - 参考：[Render のフォーラム（送り元のアドレス）](https://community.render.com/t/accessing-client-ips-in-a-node-express-app/36282)・[Cloudflare の要求ヘッダー](https://developers.cloudflare.com/fundamentals/reference/http-request-headers/)。Render の公式の文書には書かれていない
 
 判断（2026-12-29 利用者。案A）：送り元を `CF-Connecting-IP`（Cloudflare が入れる、利用者の本当のアドレス）から取る。
@@ -169,7 +169,9 @@ v0.6（2026-12-29。登録の回数制限の送り元を Cloudflare の `CF-Conn
 | B Cloudflare のアドレスの範囲を信じるプロキシに足す | `X-Forwarded-For` のまま正しく読める | 範囲の一覧（十数行）を持ち、Cloudflare が変えたら直す手間がある |
 | C 今のまま | 手間なし | 回数制限がほぼ効かず、1人で全体の上限を埋められる |
 
-- 設定：`render.yaml` の `CLIENT_IP_HEADER=CF-Connecting-IP` を、`application.properties` が Tomcat に渡す。既定は `X-Forwarded-For` で、手元・ほかの置き場所は前と同じ
+- 設定：`render.yaml` の `CLIENT_IP_HEADER=CF-Connecting-IP` を、`application.properties` が Tomcat に渡す。既定は空で、手元・ほかの置き場所は前と同じ（`native` なら Tomcat の既定の `X-Forwarded-For`）。**既定に値を入れてはいけない**：Spring Boot は、送り元のヘッダーの設定が空でなければ `FORWARD_HEADERS_STRATEGY=none` でも Tomcat にプロキシのヘッダーを信じさせる（reviewer の指摘 R1。`SignupWithoutProxyTest` が「none なら信じない」を本物の Tomcat で見る）
 - Tomcat は、信じるプロキシ（内部のアドレス）から来た要求でだけ、このヘッダーを読む。Render のプロキシは内部のアドレスからつなぐ（`X-Forwarded-Proto` が前から効いていることで分かる）
-- テスト：`SignupBehindCloudflareTest`（本物の Tomcat。中継のアドレスが毎回変わっても、`CF-Connecting-IP` が同じなら同じ送り元として数える）。規約 `config/render-env`（`DocsSyncRulesTest`）が、`render.yaml` の `CLIENT_IP_HEADER` と、それを Tomcat に渡す行を見る
-- 置いた後に確かめること：§10.1 の1つ目（ヘッダーを付けずに11回）で11回目が 429 になること。偽れないこと：`CF-Connecting-IP: 203.0.113.N` の N を毎回変えて11回送り、11回目が 429 になること（Cloudflare が利用者の書いた値を上書きする）
+- テスト：`SignupBehindCloudflareTest`（本物の Tomcat。中継のアドレスが毎回変わっても、`CF-Connecting-IP` が同じなら同じ送り元として数える）・`SignupWithoutProxyTest`（`none` なら、利用者が書いたどちらのヘッダーも信じない）。規約 `config/render-env`（`DocsSyncRulesTest`）が、`render.yaml` の `CLIENT_IP_HEADER` と、それを Tomcat に渡す行（既定は空）を見る
+- 置いた後に確かめること（作業用の環境は出口のアドレスが変わるので、回数を数える確かめには使えない）：
+  - 別々に数えること：スマホ（出口が変わりにくい）から、わざと失敗する送信（パスワードの確認を違える）を11回する。11回目が「Too many attempts」になれば、利用者ごとに数えている。そのあと、作業用の環境から送って 429 でなければ、全員が1つにまとまってもいない
+  - 偽れないこと：作業用の環境から、`CF-Connecting-IP: 203.0.113.5`（同じ値）を付けて失敗する送信を11回する。11回目が 429 なら、利用者が書いた値で数えている（偽れる）。429 でなければ、Cloudflare が上書きしている
