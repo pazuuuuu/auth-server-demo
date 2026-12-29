@@ -21,6 +21,9 @@ services:
       # Render は TLS を終端するプロキシの背後に置く。X-Forwarded-Proto 等を信じて https を知る（docs/test-rp.md §6.1）
       - key: FORWARD_HEADERS_STRATEGY
         value: native
+      # Render の前の Cloudflare が入れる、利用者の本当のアドレス。登録の回数制限の送り元になる（docs/deploy.md §10.2）
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
       # 公開する URL（https://<名前>.onrender.com）。issuer・パスキーの RP ID になる。後から変えると登録済みのパスキーは使えない
       - key: APP_ISSUER
         sync: false
