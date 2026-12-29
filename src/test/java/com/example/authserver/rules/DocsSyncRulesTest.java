@@ -41,7 +41,9 @@ class DocsSyncRulesTest {
     private static final Path HARNESS = Paths.get("docs/harness.md");
     private static final Path REVIEWER = Paths.get(".claude/agents/harness-reviewer.md");
     /** 表の行の頭の観点ID（`| `review/xxx` |`）。 */
-    private static final Pattern VIEWPOINT_ROW = Pattern.compile("(?m)^\\| `(review/[^`\\s]+)` \\|");
+    private static final Pattern VIEWPOINT_ROW = Pattern.compile("^\\| `(review/[^`\\s]+)` \\|");
+    /** 表の区切りの行（`|---|---|`）。 */
+    private static final Pattern TABLE_RULE = Pattern.compile("^\\s*\\|[-:| ]+\\|\\s*$");
     private static final Path CLAUDE = Paths.get("CLAUDE.md");
     private static final Path DOCS = Paths.get("docs");
     private static final Path RENDER_YAML = Paths.get("render.yaml");
@@ -480,7 +482,7 @@ class DocsSyncRulesTest {
         });
         inHarness.forEach((id, line) -> {
             if (!inReviewer.containsKey(id)) {
-                v.add(harness, line, null, VIEWPOINTS, "観点 `" + id + "` が " + reviewer + " の観点の表に無い", "reviewer の観点の表に足すか、§3.2 から消す（やめた観点なら、見ることに「やめた」と書いて reviewer からも消す）", basis);
+                v.add(harness, line, null, VIEWPOINTS, "観点 `" + id + "` が " + reviewer + " の観点の表に無い", "reviewer の観点の表に足すか、§3.2 から消す（やめた観点なら両方の表から消し、経緯は docs/harness.md §7 に書く）", basis);
             }
         });
     }
@@ -496,11 +498,18 @@ class DocsSyncRulesTest {
         Matcher e = Pattern.compile(end).matcher(text);
         int to = from < 0 ? text.length() : (e.find(from + 1) ? e.start() : text.length());
         Map<String, Integer> ids = new LinkedHashMap<>();
-        Matcher m = VIEWPOINT_ROW.matcher(text);
-        m.region(Math.max(from, 0), to);
-        while (m.find()) {
-            int line = lineOf(text, m.start());
-            if (ids.putIfAbsent(m.group(1), line) != null) {
+        int pos = Math.max(from, 0);
+        for (String row : text.substring(pos, to).split("\n", -1)) {
+            int line = lineOf(text, pos);
+            pos += row.length() + 1;
+            if (!row.stripLeading().startsWith("|") || row.contains("観点ID") || TABLE_RULE.matcher(row).matches()) {
+                continue;   // 表の外の文・表の見出しの行・区切りの行
+            }
+            Matcher m = VIEWPOINT_ROW.matcher(row);
+            if (!m.find()) {
+                // 読めない行を黙って数えないと、書き忘れた側の行がこの形のとき見逃す（config/render-env と同じく、黙って見逃さない）
+                v.add(file, line, null, VIEWPOINTS, "観点の表の行が `| `review/…` |` の形で読めない", "行頭から `| `review/名前` | 見ること |` の形で書く（やめた観点は打ち消し線で残さず、表から消す）", "docs/harness.md §7.31");
+            } else if (ids.putIfAbsent(m.group(1), line) != null) {
                 v.add(file, line, null, VIEWPOINTS, "観点 `" + m.group(1) + "` が同じ表に2度ある（" + ids.get(m.group(1)) + "行目）", "1行にまとめる", "docs/harness.md §7.31");
             }
         }
@@ -1003,8 +1012,15 @@ class DocsSyncRulesTest {
         // 同じ表に2度
         assertThat(viewpointHits(REVIEWER_SAMPLE.replace("| `review/b` | y |\n", "| `review/b` | y |\n| `review/a` | x2 |\n"), HARNESS_SAMPLE))
                 .containsExactly(VIEWPOINTS);
-        // 見出しが無い
+        // 見出しが無い（どちらの側でも）
         assertThat(viewpointHits(REVIEWER_SAMPLE, HARNESS_SAMPLE.replace("### 3.2 推論系", "### 3.9 推論系"))).containsExactly(VIEWPOINTS);
+        assertThat(viewpointHits(REVIEWER_SAMPLE.replace("## 観点", "## 見るところ"), HARNESS_SAMPLE)).containsExactly(VIEWPOINTS);
+        // 表が空
+        assertThat(viewpointHits(REVIEWER_SAMPLE, HARNESS_SAMPLE.replace("| `review/b` | y | — |\n| `review/a` | x | — |\n", ""))).containsExactly(VIEWPOINTS);
+        // 読めない行（空白が無い・2つ・バッククォート無し・打ち消し線・太字・字下げ）は、黙って数えずに見逃さない
+        for (String bad : new String[] {"|`review/a`| x |", "|  `review/a` | x |", "| review/a | x |", "| ~~`review/a`~~ | x |", "| **`review/a`** | x |", "  | `review/a` | x |"}) {
+            assertThat(viewpointHits(REVIEWER_SAMPLE.replace("| `review/a` | x |", bad), HARNESS_SAMPLE)).as(bad).contains(VIEWPOINTS);
+        }
     }
 
     @Test
