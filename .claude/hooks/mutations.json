@@ -601,13 +601,13 @@
       "from": "登録から30日で消す PR＝docs/harness.md §7.30"
     },
     {
-      "id": "expiry-orphans-keep-client-credentials",
+      "id": "expiry-orphans-only-user-grants",
       "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
-      "find": "        n += jdbc.update(\"DELETE FROM oauth2_authorization WHERE \" + noOwner + \" AND authorization_grant_type <> 'client_credentials'\");",
-      "replace": "        n += jdbc.update(\"DELETE FROM oauth2_authorization WHERE \" + noOwner);",
+      "find": "        String userGrant = \" AND authorization_grant_type = 'authorization_code'\";",
+      "replace": "        String userGrant = \"\";",
       "runner": "maven",
       "tests": "SignupExpiryTest",
-      "why": "client_credentials の認可は principal_name が client_id（利用者ではない）ので、外さないとクライアントのトークンまで消す",
+      "why": "利用者のものでない種類の認可（client_credentials・デバイスフローのやりかけ）は principal_name が client_id なので、種類で絞らないとクライアントの認可まで消す",
       "from": "登録から30日で消す PR＝docs/harness.md §7.30"
     }
   ]

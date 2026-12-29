@@ -82,7 +82,9 @@ public class SignupExpiryService {
     }
 
     /**
-     * 持ち主（`users.id`）のいない、利用者に結びつく行を消す。`client_credentials` の認可は `principal_name` が client_id なので残す。
+     * 持ち主（`users.id`）のいない、利用者に結びつく行を消す。認可は `authorization_code` の種類だけを見る（許す種類を並べる形。
+     * reviewer 2周目の指摘 Y1 の案A）：`client_credentials` やデバイスフローのやりかけの認可は `principal_name` が client_id なので、
+     * 知らない種類の行は残す向きに倒す。リフレッシュトークンで回しても、認可の種類は最初の `authorization_code` のまま。
      * `NOT IN` にしているのは、`users.id` に NULL がある間（内部 ID を振る前の古い DB）は何も消さないため（`NOT EXISTS` だと全部消える）。
      *
      * @return 消した行の数
@@ -90,9 +92,10 @@ public class SignupExpiryService {
     int deleteOrphans() {
         int n = 0;
         String noOwner = "principal_name NOT IN (SELECT id FROM users)";
+        String userGrant = " AND authorization_grant_type = 'authorization_code'";
         n += jdbc.update("DELETE FROM oauth2_rotated_refresh_token WHERE authorization_id IN (SELECT id FROM oauth2_authorization WHERE "
-                + noOwner + " AND authorization_grant_type <> 'client_credentials')");
-        n += jdbc.update("DELETE FROM oauth2_authorization WHERE " + noOwner + " AND authorization_grant_type <> 'client_credentials'");
+                + noOwner + userGrant + ")");
+        n += jdbc.update("DELETE FROM oauth2_authorization WHERE " + noOwner + userGrant);
         n += jdbc.update("DELETE FROM oauth2_authorization_consent WHERE " + noOwner);
         n += jdbc.update("DELETE FROM user_credentials WHERE user_entity_user_id IN (SELECT id FROM user_entities WHERE name NOT IN (SELECT id FROM users))");
         n += jdbc.update("DELETE FROM user_entities WHERE name NOT IN (SELECT id FROM users)");

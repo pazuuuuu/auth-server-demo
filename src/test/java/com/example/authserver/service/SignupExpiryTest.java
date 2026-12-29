@@ -109,12 +109,15 @@ class SignupExpiryTest {
     }
 
     @Test
-    void 持ち主のいない行も掃除し_client_credentialsの認可とほかの人の行は残す() {
+    void 持ち主のいない行も掃除し_利用者のものでない種類の認可とほかの人の行は残す() {
         // 消した後に、メモリに残ったセッションで作られた行（利用者の行はもう無い）
         related("id-gone");
         // client_credentials の認可は principal_name が client_id（利用者ではない）
         jdbc.update("INSERT INTO oauth2_authorization (id, registered_client_id, principal_name, authorization_grant_type) VALUES (?, ?, ?, ?)",
                 "auth-cc", "client", "machine-client", "client_credentials");
+        // デバイスフローのやりかけの認可も principal_name が client_id（知らない種類は残す）
+        jdbc.update("INSERT INTO oauth2_authorization (id, registered_client_id, principal_name, authorization_grant_type) VALUES (?, ?, ?, ?)",
+                "auth-dc", "client", "device-client", "urn:ietf:params:oauth:grant-type:device_code");
         user("exp-live", "id-live", Instant.now().minus(Duration.ofDays(1)));
         related("id-live");
         user("exp-dev3", "id-dev3", null);
@@ -128,6 +131,7 @@ class SignupExpiryTest {
         assertThat(count("user_entities", "name", "id-gone")).isZero();
         assertThat(count("user_credentials", "user_entity_user_id", "ue-id-gone")).isZero();
         assertThat(count("oauth2_authorization", "principal_name", "machine-client")).as("client_credentials").isOne();
+        assertThat(count("oauth2_authorization", "principal_name", "device-client")).as("device_code").isOne();
         for (String id : new String[] {"id-live", "id-dev3"}) {
             assertThat(count("oauth2_authorization", "principal_name", id)).as(id).isOne();
             assertThat(count("oauth2_rotated_refresh_token", "authorization_id", "auth-" + id)).as(id).isOne();
