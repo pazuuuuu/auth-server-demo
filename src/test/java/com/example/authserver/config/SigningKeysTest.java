@@ -122,8 +122,9 @@ class SigningKeysTest {
 
     @Test
     void 種類違いの鍵では設定の名前と変換のコマンドを添える() {
-        String pkcs1 = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n";
-        String encrypted = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFHDBOBgkqhkiG\n-----END ENCRYPTED PRIVATE KEY-----\n";
+        // ダミーの本体は、見張りのしきい値（16文字）より十分長くしておく（短いと漏れても hasNoKeyMaterial が黙る）
+        String pkcs1 = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV2\n-----END RSA PRIVATE KEY-----\n";
+        String encrypted = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFHDBOBgkqhkiG9w0BBQ0wQTApBgkqhkiG9w0BBQwwHAQIq2pOjuYk\n-----END ENCRYPTED PRIVATE KEY-----\n";
 
         assertThatThrownBy(() -> SigningKeys.load(pkcs1, "", false))
                 .hasMessageStartingWith("JWT_SIGNING_KEY: expected PEM type PRIVATE KEY but found RSA PRIVATE KEY")
