@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ACR_PASSWORD, ISSUER, cell, collectBrowserErrors, expectNoTokenOnPage, signInAtAuthServer } from "./helpers.js";
+import { ACR_PASSWORD, ISSUER, cell, collectBrowserErrors, consent, expectNoTokenOnPage, signInAtAuthServer } from "./helpers.js";
 
 const SPA = "http://127.0.0.1:9100";
 
@@ -59,5 +59,51 @@ test("SPA：ログインして claim が出て、トークンはブラウザに�
 
   await page.goto(`${SPA}/`);
   await expect(page.locator("#error")).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+// 誰でも登録できる画面（docs/deploy.md §10）。スマホで試す流れ：SPA から来て登録し、そのままログインして SPA に戻る
+test("SPA：ログインの画面から登録し、その利用者でログインすると SPA に戻る", async ({ page }) => {
+  const errors = collectBrowserErrors(page);
+  const username = `e2e-${Date.now().toString(36)}`;
+  const password = "e2e-only-signup-pass-0123";
+
+  await test.step("SPA から登録の画面へ", async () => {
+    await page.goto(`${SPA}/`);
+    await page.click("#login");
+    await expect(page).toHaveURL(`${ISSUER}/login`);
+    await page.click("text=Create an account");
+    await expect(page).toHaveURL(`${ISSUER}/signup`);
+  });
+
+  await test.step("形の違う利用者名は、ブラウザが送る前に止める（pattern が本物のブラウザで効く）", async () => {
+    await page.fill("#username", "Bad Name");
+    await page.fill("#password", password);
+    await page.fill("#confirmPassword", password);
+    await page.click("button[type=submit]");
+    await expect(page).toHaveURL(`${ISSUER}/signup`);
+    expect(await page.locator("#username").evaluate((el) => el.validity.patternMismatch)).toBe(true);
+  });
+
+  await test.step("登録するとログインの画面に戻り、知らせが出る", async () => {
+    await page.fill("#username", username);
+    expect(await page.locator("#username").evaluate((el) => el.validity.valid)).toBe(true);
+    await page.click("button[type=submit]");
+    await expect(page).toHaveURL(`${ISSUER}/login?signedup`);
+    await expect(page.locator(".alert-success")).toContainText("Account created.");
+  });
+
+  await test.step("その利用者でログインすると、同意の後で SPA に戻る", async () => {
+    await page.fill("#username", username);
+    await page.fill("#password", password);
+    await page.click("button[type=submit]");
+    await consent(page);
+    await expect(page).toHaveURL(`${SPA}/`);
+    await expect(page.locator("#signed-in")).toBeVisible();
+    await expect(cell(page, "id-token", "acr")).toHaveText(ACR_PASSWORD);
+    // sub は利用者名でなく内部 ID（UUID。docs/harness.md §7.14）。行が無ければ toHaveText が落ちる
+    await expect(cell(page, "id-token", "sub")).toHaveText(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+
   expect(errors).toEqual([]);
 });

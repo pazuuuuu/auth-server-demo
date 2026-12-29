@@ -18,7 +18,8 @@ export async function signInAtAuthServer(page) {
   await consent(page);
 }
 
-async function consent(page) {
+/** 同意の画面で全部の scope に同意する（出なければ落とす）。 */
+export async function consent(page) {
   const submit = page.locator("#submit-consent");
   await expect(submit).toBeVisible();
   for (const box of await page.locator("input[name=scope]").all()) {
