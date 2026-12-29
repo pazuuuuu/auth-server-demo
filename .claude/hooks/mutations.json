@@ -259,6 +259,26 @@
       "tests": "DatabaseTlsTest",
       "why": "環境の spring.datasource.url だけを見ると、hikari.jdbc-url・data-source-properties で確かめを抜けられる",
       "from": "DB の接続を verify-full にする PR の reviewer の指摘＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-ca-must-be-a-ca",
+      "file": "src/test/java/com/example/authserver/rules/DocsSyncRulesTest.java",
+      "find": "if (cert.getBasicConstraints() < 0) {",
+      "replace": "if (cert.getBasicConstraints() < -1) {",
+      "runner": "maven",
+      "tests": "DocsSyncRulesTest",
+      "why": "CA でない証明書（末端の証明書）を CA のファイルに置いても規約が当たらないと、DB の証明書の確かめが置いた後で初めて止まる",
+      "from": "DB の接続を verify-full にする PR の reviewer 2周目の指摘＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-rejects-hostname-verifier",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "if (props.getProperty(\"sslhostnameverifier\") != null) {",
+      "replace": "if (false) {",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "sslhostnameverifier を通すと、verify-full でもホスト名の確かめを飛ばせる",
+      "from": "DB の接続を verify-full にする PR の reviewer 2周目の指摘＝docs/harness.md §7.25"
     }
   ]
 }

@@ -83,8 +83,8 @@ v0.3（2026-12-29。DB の接続を `verify-full` にした＝§4・§9。v0.2�
 - 再起動・作り直しで、ログインのセッションは消える（保存していない）。署名鍵を替えると、発行済みのトークンは検証できなくなる（替えるときは、前の鍵の公開鍵を `JWT_PREVIOUS_PUBLIC_KEYS` に並べる＝`docs/SLO.md` §7）
 - 登録の画面（次の PR）
 - Prometheus での収集と SLO の見直し（`docs/SLO.md` §6・§7.1）。デプロイして実績がたまってから
-- `Dockerfile` を CI では作っていない。壊れていれば Render の作り直しが失敗し、前の版が動き続ける
-- Supabase の pooler が `Supabase Root 2021 CA` で署名した証明書を出すか、そのホスト名で `verify-full` が通るかは、手元からは確かめられない（ポート 5432 に届かない）。置いた後の起動で分かる（§9）。CA の期限が 180 日を切ると規約 `db/ca-in-image` が当たるので、そのときに Supabase の新しい CA を確かめて差し替える
+- `Dockerfile` を CI では作っていない。壊れていれば Render の作り直しが失敗し、前の版が動き続ける（はず。確かめていない＝§9）
+- Supabase の pooler が `Supabase Root 2021 CA` で署名した証明書を出すか、そのホスト名で `verify-full` が通るかは、作業用の環境からは確かめられない（ポート 5432 に届かない）。PC からは §9 の 0. で確かめられ、置いた後の起動でも分かる。CA の期限が 180 日を切ると規約 `db/ca-in-image` が当たるので、そのときに Supabase の新しい CA を確かめて差し替える
 - メモリの上限の和（ヒープ 60%・Metaspace・コードキャッシュ・スレッドのスタック）は 512 MB を超えうる。測ったのは軽い負荷だけ。Render のメモリの表示と再起動の記録を見て、足りなければ Tomcat のスレッド（`SERVER_TOMCAT_THREADS_MAX`）・DB の接続の数（`SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE`）・`MaxRAMPercentage` を下げる
 - DB はムンバイ、認可サーバはシンガポール。1回のログインで DB を何度も呼ぶので、そのぶん遅い
 
@@ -116,6 +116,8 @@ v0.3（2026-12-29。DB の接続を `verify-full` にした＝§4・§9。v0.2�
    - `PKIX path building failed`：pooler の証明書が、信頼する CA のものでない。Supabase の画面の「Download certificate」で今の CA を取り、`src/main/docker/` に足す
    - `verifyPeerName` で止まる：証明書のホスト名が、`DB_URL` のホストと合わない。Supabase の「Connect」の画面に出るホストか確かめる
    - `DB_URL: sslmode must be verify-full`：1. が保存されていない
+   - `DB_URL: sslfactory must be …`・`DB_URL: sslhostnameverifier must not be set`：`DB_URL`（か Hikari の設定）に、証明書かホスト名の確かめを飛ばしうる設定がある。外す
+   - `DB_URL: the TLS settings of … cannot be checked`：Hikari でない DataSource に替わっている。既定の Hikari に戻す
 
 止まったときの戻し方：`DB_URL` を `?sslmode=require` に戻して「Save only」にする（前の版が起き直しても動く。今の版は `require` では起動しないので、作り直しはしない）。CA か URL を直してから、もう一度 1. から行う。作り直しが失敗しても前に Live だった版が動き続ける、というのも書き手の理解で、確かめていない。
 

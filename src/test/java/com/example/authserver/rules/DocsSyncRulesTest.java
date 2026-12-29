@@ -479,7 +479,7 @@ class DocsSyncRulesTest {
         assertThat(caHits(inBuild, now)).containsExactly(DB_CA);
     }
 
-    private static final String LEAF_CERT = "-----BEGIN CERTIFICATE-----\\nMIIBgzCCASigAwIBAgIUFZk7p1uYmU/TupiqXFxPtKD27v8wCgYIKoZIzj0EAwIw\\nFzEVMBMGA1UEAwwMbGVhZi5leGFtcGxlMCAXDTI2MTIyOTAxNTU0MFoYDzIxMjYx\\nMjA1MDE1NTQwWjAXMRUwEwYDVQQDDAxsZWFmLmV4YW1wbGUwWTATBgcqhkjOPQIB\\nBggqhkjOPQMBBwNCAATio+rW1ABqLqJNg8+BPFgqPDgcIq5W2YFsOayE7DK7egZs\\nUBWvi8pOG4C/9QlQqEnGEJ8bZ0XKvF7tf2ycZ+1eo1AwTjAdBgNVHQ4EFgQUpj69\\nDd0ev7PKhaL2YmJpzo+IwJIwHwYDVR0jBBgwFoAUpj69Dd0ev7PKhaL2YmJpzo+I\\nwJIwDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNJADBGAiEAm4NZnwnFCZmuTAhb\\nGhFGQzfcRqeBuJ13NyVa9KnIKf0CIQCZ8ybMNVckp4Aul8NrauSV3ZmUiNecaF5x\\nygkV6BkfEg==\\n-----END CERTIFICATE-----\\n";
+    private static final String LEAF_CERT = "-----BEGIN CERTIFICATE-----\nMIIBgzCCASigAwIBAgIUFZk7p1uYmU/TupiqXFxPtKD27v8wCgYIKoZIzj0EAwIw\nFzEVMBMGA1UEAwwMbGVhZi5leGFtcGxlMCAXDTI2MTIyOTAxNTU0MFoYDzIxMjYx\nMjA1MDE1NTQwWjAXMRUwEwYDVQQDDAxsZWFmLmV4YW1wbGUwWTATBgcqhkjOPQIB\nBggqhkjOPQMBBwNCAATio+rW1ABqLqJNg8+BPFgqPDgcIq5W2YFsOayE7DK7egZs\nUBWvi8pOG4C/9QlQqEnGEJ8bZ0XKvF7tf2ycZ+1eo1AwTjAdBgNVHQ4EFgQUpj69\nDd0ev7PKhaL2YmJpzo+IwJIwHwYDVR0jBBgwFoAUpj69Dd0ev7PKhaL2YmJpzo+I\nwJIwDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNJADBGAiEAm4NZnwnFCZmuTAhb\nGhFGQzfcRqeBuJ13NyVa9KnIKf0CIQCZ8ybMNVckp4Aul8NrauSV3ZmUiNecaF5x\nygkV6BkfEg==\n-----END CERTIFICATE-----\n";
 
     @Test
     void DBのCAの行の順番やファイルが違えば当たる() throws IOException {
@@ -494,6 +494,14 @@ class DocsSyncRulesTest {
     @Test
     void DBのCAのファイルがCAでないか読めなければ当たる() {
         java.time.Instant now = java.time.Instant.parse("2026-12-29T00:00:00Z");
+        // 見本そのものが「読める・CA でない」ことを先に確かめる（ルールID だけでは、どの枝で当たったか分からない＝reviewer 2周目 R1）
+        try {
+            java.security.cert.X509Certificate sample = (java.security.cert.X509Certificate) java.security.cert.CertificateFactory
+                    .getInstance("X.509").generateCertificate(new java.io.ByteArrayInputStream(LEAF_CERT.getBytes(StandardCharsets.US_ASCII)));
+            assertThat(sample.getBasicConstraints()).isEqualTo(-1);
+        } catch (java.security.cert.CertificateException ex) {
+            throw new AssertionError("見本の証明書が読めない", ex);
+        }
         Violations leaf = new Violations("DocsSyncRulesTest", false);
         checkDbCa(DOCKERFILE, DOCKER_SAMPLE, DB_CA_FILE, LEAF_CERT.getBytes(StandardCharsets.US_ASCII), now, leaf);
         assertThat(leaf.ruleIds()).containsExactly(DB_CA);
