@@ -8,6 +8,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.UUID;
@@ -23,6 +24,9 @@ public class User implements UserDetails {
     private String userId;
     private String password;
     private boolean enabled = true;
+    /** 登録の画面から作った日時。ほかの経路で作った利用者は null（自動で消すのは、これがある利用者だけ＝docs/deploy.md §10） */
+    @Column(name = "signed_up_at", updatable = false)
+    private Instant signedUpAt;
 
     public User() {
     }
@@ -68,6 +72,10 @@ public class User implements UserDetails {
     @Override
     public boolean isEnabled() {
         return enabled;
+    }
+
+    public Instant getSignedUpAt() {
+        return signedUpAt;
     }
 
     public String getUserId() {

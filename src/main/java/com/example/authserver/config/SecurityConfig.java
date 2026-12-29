@@ -139,6 +139,7 @@ public class SecurityConfig {
                     SecurityConstants.ERROR_URL, 
                     SecurityConstants.FORGOT_PASSWORD_PREFIX, 
                     SecurityConstants.RESET_PASSWORD_PREFIX, 
+                    SecurityConstants.SIGNUP_URL, 
                     SecurityConstants.WEBAUTHN_PREFIX, 
                     SecurityConstants.LOGIN_WEBAUTHN_PREFIX
                 ).permitAll()
