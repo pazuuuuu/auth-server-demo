@@ -16,7 +16,7 @@
 - 利用者名は小文字・数字・`_`・`-` の3〜32文字。利用者名が使われていることは画面で分かってよい（登録を受け付けている間は、有無を隠さない）
 - パスワードは再設定と同じ決まり。UTF-8 で72バイトまで（BCrypt の制約。日本語なら24文字）
 - **利用者を足すのは INSERT だけ**（JPA の `save` は、既にある利用者名だと上書きになり、他人のパスワードを書き換える）
-- 守り：
+- 守り（値は決めたときの既定。今の値は `docs/deploy.md` §10）：
   - 送り元ごとに、1時間に10回まで（成功も失敗も数える。パスワードの計算より前に数える）
   - 登録の画面から作った利用者は全体で100人まで
   - 約30日で自動で消す（次の PR）
@@ -55,7 +55,7 @@
 - テスト：`SignupTest`・`SignupCapTest`・`SignupDisabledTest`・`SignupRaceTest`・`SignupBehindProxyTest`・`SignupRateLimiterTest`・`PasswordValidationServiceTest`・実ブラウザでの通し（`e2e/tests/test-spa.spec.js`）
 - 変異のカナリア8件（`docs/harness.md` §7.26）
 - 本物の PostgreSQL 17 で、前の形の `users` の表から起動して確かめた
-- 置いた後：2026-12-29 にスマホから登録できた。登録の画面で失敗を重ねると「Too many attempts」になった（`docs/deploy.md` §10.2）
+- 置いた後：2026-12-29 に、利用者がスマホから登録の画面で利用者を作れた。登録の画面で失敗を重ねると「Too many attempts」になった（`docs/deploy.md` §10.2）
 
 ## 関連
 

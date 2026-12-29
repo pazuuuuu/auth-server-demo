@@ -52,10 +52,10 @@ class DocsSyncRulesTest {
     /** README の一覧の行（`| [0001](0001-x.md) | 判断 | 状態 |`）。 */
     private static final Pattern ADR_ROW = Pattern.compile("(?m)^\\|\\s*\\[(\\d{4})\\]\\(([^)]+)\\)\\s*\\|[^|]*\\|\\s*([^|]*?)\\s*\\|\\s*$");
     private static final Pattern ADR_STATE = Pattern.compile("^(提案|採用|やめた|置き換えた（→ (\\d{4})）)");
-    private static final Pattern ADR_TEST = Pattern.compile("`([A-Z]\\w*Test)`");
+    private static final Pattern ADR_TEST = Pattern.compile("`([A-Z]\\w*Test)(?:#[^`]*)?`");
     private static final Pattern ADR_SECTION = Pattern.compile("`(docs/[\\w./-]+\\.md)`\\s*((?:§\\d+(?:\\.\\d+)*(?:・)?)+)");
     private static final Pattern ADR_ENV = Pattern.compile("`([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?:=[^`]*)?`");
-    private static final Pattern ADR_PATH = Pattern.compile("`((?:[\\w.-]+/)+[\\w.-]+\\.(?:java|js|md|yml|yaml|json|properties|sql|py))`");
+    private static final Pattern ADR_PATH = Pattern.compile("`((?:[\\w.-]+/)+[\\w.-]+\\.(?:java|js|ts|md|yml|yaml|json|properties|sql|py|html|sh|crt|xml))`");
 
     /** render.yaml に値を書いてよい環境変数（秘密でも、作るまで決まらない URL でもないもの）。ほかは Render の画面で入れる（docs/deploy.md）。 */
     static final Set<String> PLAIN_VALUES = Set.of("FORWARD_HEADERS_STRATEGY", "CLIENT_IP_HEADER", "NODE_VERSION");
@@ -474,7 +474,9 @@ class DocsSyncRulesTest {
             } else if (!file.startsWith(row.group(1) + "-")) {
                 v.add(readme, line, null, ADR, "一覧の番号 " + row.group(1) + " と、指すファイル `" + file + "` の番号が違う", "番号とファイル名を合わせる", basis);
             }
-            rowState.put(file, row.group(3));
+            if (rowState.put(file, row.group(3)) != null) {
+                v.add(readme, line, null, ADR, "一覧に `" + file + "` の行が2つある", "行を1つにする", basis);
+            }
         }
         for (Map.Entry<String, String> e : adrs.entrySet()) {
             String file = e.getKey();
@@ -483,8 +485,11 @@ class DocsSyncRulesTest {
             Matcher name = ADR_FILE.matcher(file);
             if (!name.matches()) {
                 v.add(path, 1, null, ADR, "ファイル名が `NNNN-<小文字・数字・->.md` の形でない", "`0004-login-limit.md` のような名前にする", basis);
-            } else if (numbers.put(name.group(1), file) != null) {
-                v.add(path, 1, null, ADR, "番号 " + name.group(1) + " が `" + numbers.get(name.group(1)) + "` と重なっている", "空いている次の番号にする", basis);
+            } else {
+                String other = numbers.put(name.group(1), file);
+                if (other != null) {
+                    v.add(path, 1, null, ADR, "番号 " + name.group(1) + " が `" + other + "` と重なっている", "空いている次の番号にする", basis);
+                }
             }
             if (!rowState.containsKey(file)) {
                 v.add(readme, 1, null, ADR, "`" + file + "` が一覧に無い", "README の一覧に `| [NNNN](" + file + ") | 判断 | 状態 |` の行を足す", basis);
@@ -523,8 +528,16 @@ class DocsSyncRulesTest {
                     v.add(path, 1, null, ADR, "置き換え先の ADR " + st.group(2) + " が無い", "置き換え先の番号を直す", basis);
                 }
             }
+            int checks = 0;
+            boolean inChecks = false;
             for (int i = 0; i < lines.length; i++) {
                 String l = lines[i];
+                if (l.startsWith("## ")) {
+                    inChecks = l.equals("## 確かめ方");
+                }
+                if (inChecks && (ADR_TEST.matcher(l).find() || ADR_PATH.matcher(l).find() || ADR_SECTION.matcher(l).find())) {
+                    checks++;
+                }
                 Matcher t = ADR_TEST.matcher(l);
                 while (t.find()) {
                     if (!tests.contains(t.group(1))) {
@@ -558,6 +571,10 @@ class DocsSyncRulesTest {
                         v.add(path, i + 1, l, ADR, "ファイル `" + fp.group(1) + "` が無い", "動かした・消したなら、ADR の場所を直す", basis);
                     }
                 }
+            }
+            if (checks == 0) {
+                v.add(path, 1, null, ADR, "「確かめ方」に、読めるテスト・ファイル・docs の節の参照が1つも無い（書き方がずれて、規約が黙って何も見なくなっている）",
+                        "テストは `` `XxxTest` ``、ファイルは `` `dir/file.ext` ``、節は `` `docs/X.md` §N `` の形で書く", basis);
             }
         }
     }
@@ -862,6 +879,27 @@ class DocsSyncRulesTest {
         assertThat(adrHits(ADR_README.replace("採用（2026-12-29）", "提案"), Map.of("0001-a.md", ADR_SAMPLE))).containsExactly(ADR);
         String replaced = ADR_SAMPLE.replace("採用（2026-12-29 利用者）", "置き換えた（→ 0009）");
         assertThat(adrHits(ADR_README.replace("採用（2026-12-29）", "置き換えた（→ 0009）"), Map.of("0001-a.md", replaced))).containsExactly(ADR);
+    }
+
+    @Test
+    void ADRの番号の重なりや見出しの入れ替えや一覧の同じ行も当たる() {
+        Map<String, String> two = new java.util.TreeMap<String, String>(Map.of("0001-a.md", ADR_SAMPLE, "0001-b.md", ADR_SAMPLE));
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkAdr(Paths.get("docs/adr/README.md"), ADR_README + "| [0001](0001-b.md) | 判断 | 採用 |\n", two, Set.of("SignupTest"), ADR_DOCS,
+                "SIGNUP_ENABLED=true\n", p -> Set.of("e2e/tests/a.spec.js", "docs/deploy.md").contains(p), v);
+        assertThat(v.ruleIds()).containsExactly(ADR);
+        org.assertj.core.api.Assertions.assertThatThrownBy(v::assertNone).as("相手のファイルを名指しする")
+                .hasMessageContaining("`0001-a.md` と重なっている");
+        // 見出しの順番の入れ替え
+        String swapped = ADR_SAMPLE.replace("## 背景\n\nx\n\n## 決めたこと\n\n", "## 決めたこと\n\n").replace("## 比べた案", "## 背景\n\nx\n\n## 比べた案");
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", swapped))).containsExactly(ADR);
+        // 一覧の同じ行が2つ
+        assertThat(adrHits(ADR_README + ADR_README.split("\n")[2] + "\n", Map.of("0001-a.md", ADR_SAMPLE))).containsExactly(ADR);
+        // 確かめ方の参照が1つも読めない（書き方がずれた）
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("- `SignupTest`・`e2e/tests/a.spec.js`", "- SignupTest")))).containsExactly(ADR);
+        // テストのメソッドまで書いた形も読む
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("`SignupTest`", "`SignupTest#登録できる`")))).isEmpty();
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("`SignupTest`", "`SignupOldTest#登録できる`")))).containsExactly(ADR);
     }
 
     @Test
