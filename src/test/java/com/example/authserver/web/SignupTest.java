@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestBuilders.formLogin;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.response.SecurityMockMvcResultMatchers.unauthenticated;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -69,6 +70,7 @@ class SignupTest {
         MvcResult result = mvc.perform(signup(name, PASSWORD, PASSWORD).with(csrf()).with(from(freshIp()))).andReturn();
         assertThat(result.getResponse().getStatus()).isEqualTo(302);
         assertThat(result.getResponse().getRedirectedUrl()).isEqualTo("/login?signedup");
+        unauthenticated().match(result); // 登録しただけではログインさせない（docs/deploy.md §10）
 
         User user = users.findById(name).orElseThrow();
         assertThat(user.isEnabled()).isTrue();
@@ -118,6 +120,7 @@ class SignupTest {
                 {PASSWORD, PASSWORD + "x", "Passwords do not match."},
                 {"short1", "short1", "at least 8"},
                 {"password", "password", "too common"},
+                {"あ".repeat(25), "あ".repeat(25), "too long"},
                 {"my-" + name + "-pw", "my-" + name + "-pw", "cannot contain your username"},
         };
         for (String[] c : cases) {
@@ -153,6 +156,21 @@ class SignupTest {
         MvcResult other = mvc.perform(signup(name, PASSWORD, PASSWORD).with(csrf()).with(from(freshIp()))).andReturn();
         assertThat(other.getResponse().getStatus()).isEqualTo(302);
         assertThat(users.existsById(name)).isTrue();
+    }
+
+    @Test
+    void 送り元はアプリがヘッダーから読まない_X_Forwarded_Forを変えても同じ送り元として数える() throws Exception {
+        String ip = freshIp();
+        for (int i = 0; i < 10; i++) {
+            mvc.perform(signup(freshName(), PASSWORD, "mismatch").with(csrf()).with(from(ip))
+                    .header("X-Forwarded-For", "203.0.113." + i).header("X-Real-IP", "203.0.113." + i)
+                    .header("Forwarded", "for=203.0.113." + i));
+        }
+        String name = freshName();
+        MvcResult limited = mvc.perform(signup(name, PASSWORD, PASSWORD).with(csrf()).with(from(ip))
+                .header("X-Forwarded-For", "203.0.113.250")).andReturn();
+        assertThat(limited.getResponse().getStatus()).as("ヘッダーで送り元を偽れない").isEqualTo(429);
+        assertThat(users.existsById(name)).isFalse();
     }
 
     @Test

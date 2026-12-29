@@ -84,5 +84,7 @@ class SignupRateLimiterTest {
         assertThat(SignupRateLimiter.clientKey("2001:db8:1:3::1")).as("別の /64").isNotEqualTo("20010db800010002::/64");
         assertThat(SignupRateLimiter.clientKey(null)).isEqualTo("unknown");
         assertThat(SignupRateLimiter.clientKey("not an address")).as("名前を引きに行かない").isEqualTo("not an address");
+        assertThat(SignupRateLimiter.clientKey("g::1")).as("英字で始まる＝名前の形。引きに行かずそのまま").isEqualTo("g::1");
+        assertThat(SignupRateLimiter.clientKey("fe80::1%1")).as("スコープ付き（番号）").endsWith("::/64");
     }
 }

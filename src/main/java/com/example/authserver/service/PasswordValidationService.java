@@ -2,6 +2,7 @@ package com.example.authserver.service;
 
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 
@@ -10,6 +11,11 @@ public class PasswordValidationService {
 
     private static final int MIN_LENGTH = 8;
     private static final int MAX_LENGTH = 64; // NIST recommends at least 64
+    /**
+     * BCrypt（PasswordEncoder の既定）は UTF-8 で 72 バイトまでしか扱わず、それを超えると encode が例外を投げる（500 になる）。
+     * 日本語なら24文字まで。文字数の上限（64）とは別に、ここで断る（docs/harness.md §7.26）
+     */
+    static final int MAX_BYTES = 72;
     private static final List<String> BLOCKLIST = Arrays.asList(
             "password", "123456", "12345678", "qwerty", "admin", "secret", "pass1234"
     );
@@ -28,6 +34,10 @@ public class PasswordValidationService {
         }
 
         if (password.length() > MAX_LENGTH) {
+            return new ValidationResult(false, "Password is too long.");
+        }
+
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
             return new ValidationResult(false, "Password is too long.");
         }
 

@@ -10,6 +10,8 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,6 +25,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class SignupRateLimiter {
 
+    private static final Logger log = LoggerFactory.getLogger(SignupRateLimiter.class);
+
     static final Duration WINDOW = Duration.ofHours(1);
     static final int MAX_TRACKED = 10_000;
 
@@ -30,8 +34,10 @@ public class SignupRateLimiter {
     private final int maxTracked;
     private final Clock clock;
     private final Map<String, Window> windows = new HashMap<>();
+    private Instant lastOverflowWarning;
 
-    private record Window(Instant start, int count) {
+    /** warned＝この窓で断ったことをもうログに出したか（1つの送り元からログを際限なく増やさせない） */
+    private record Window(Instant start, int count, boolean warned) {
     }
 
     @Autowired
@@ -56,16 +62,24 @@ public class SignupRateLimiter {
             if (current == null && windows.size() >= maxTracked) {
                 windows.values().removeIf((w) -> !now.isBefore(w.start().plus(WINDOW)));
                 if (windows.size() >= maxTracked) {
+                    if (lastOverflowWarning == null || !now.isBefore(lastOverflowWarning.plus(WINDOW))) {
+                        lastOverflowWarning = now;
+                        log.warn("sign-up: {} clients are being tracked; refusing new clients for now", maxTracked);
+                    }
                     return false;
                 }
             }
-            windows.put(key, new Window(now, 1));
+            windows.put(key, new Window(now, 1, false));
             return true;
         }
         if (current.count() >= maxAttempts) {
+            if (!current.warned()) {
+                windows.put(key, new Window(current.start(), current.count(), true));
+                log.warn("sign-up: too many attempts from one client");
+            }
             return false;
         }
-        windows.put(key, new Window(current.start(), current.count() + 1));
+        windows.put(key, new Window(current.start(), current.count() + 1, false));
         return true;
     }
 
@@ -82,7 +96,8 @@ public class SignupRateLimiter {
         }
         String literal = remoteAddr.startsWith("[") && remoteAddr.endsWith("]")
                 ? remoteAddr.substring(1, remoteAddr.length() - 1) : remoteAddr;
-        if (!literal.matches("[0-9A-Fa-f:.%a-zA-Z0-9]+")) {
+        // 数値のアドレスの形だけ（英字で始まると InetAddress が名前を引きに行く）。% の後ろはスコープ（eth0 など）
+        if (!literal.matches("[0-9A-Fa-f:.]+(%[0-9A-Za-z]+)?")) {
             return remoteAddr;
         }
         try {

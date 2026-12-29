@@ -60,7 +60,7 @@ public class SignupService {
      */
     public synchronized Result signUp(String clientKey, String username, String password, String confirmPassword) {
         if (!rateLimiter.tryAcquire(clientKey)) {
-            log.warn("sign-up: too many attempts from one client");
+            // ログは SignupRateLimiter が窓ごとに1回だけ出す
             return new Result(Outcome.RATE_LIMITED, "Too many attempts. Please try again later.");
         }
         if (users.countBySignedUpAtIsNotNull() >= maxUsers) {

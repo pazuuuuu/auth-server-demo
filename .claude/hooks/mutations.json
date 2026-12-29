@@ -333,8 +333,8 @@
     {
       "id": "signup-limiter-fails-closed-when-full",
       "file": "src/main/java/com/example/authserver/service/SignupRateLimiter.java",
-      "find": "                if (windows.size() >= maxTracked) {\n                    return false;",
-      "replace": "                if (windows.size() >= maxTracked) {\n                    return true;",
+      "find": "                    return false;\n                }\n            }\n            windows.put(key, new Window(now, 1, false));",
+      "replace": "                    return true;\n                }\n            }\n            windows.put(key, new Window(now, 1, false));",
       "runner": "maven",
       "tests": "SignupRateLimiterTest",
       "why": "覚える送り元があふれたときに通すと、送り元を増やすだけで回数制限が無くなる",
@@ -359,6 +359,26 @@
       "tests": "SignupTest",
       "why": "大文字を許すと、見た目が同じ別の利用者（Alice と alice）を作らせてしまう",
       "from": "誰でも登録できる画面の PR＝docs/deploy.md §10"
+    },
+    {
+      "id": "password-fits-bcrypt-72-bytes",
+      "file": "src/main/java/com/example/authserver/service/PasswordValidationService.java",
+      "find": "if (password.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {",
+      "replace": "if (password.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES * 10) {",
+      "runner": "maven",
+      "tests": "PasswordValidationServiceTest",
+      "why": "バイト数を見ないと、日本語25文字などの決まりの上では通るパスワードで BCrypt の encode が例外を投げ、登録と再設定が 500 になる（R1）",
+      "from": "誰でも登録できる画面の PR の reviewer の指摘＝docs/harness.md §7.26"
+    },
+    {
+      "id": "signup-counts-tomcat-remote-addr",
+      "file": "src/main/java/com/example/authserver/web/SignupController.java",
+      "find": "SignupRateLimiter.clientKey(request.getRemoteAddr())",
+      "replace": "SignupRateLimiter.clientKey(request.getHeader(\"X-Forwarded-For\") != null ? request.getHeader(\"X-Forwarded-For\") : request.getRemoteAddr())",
+      "runner": "maven",
+      "tests": "SignupTest",
+      "why": "送り元をアプリがヘッダーから読むと、利用者がヘッダーを変えるだけで回数制限を逃れられる（Y2）",
+      "from": "誰でも登録できる画面の PR の reviewer の指摘＝docs/harness.md §7.26"
     }
   ]
 }
