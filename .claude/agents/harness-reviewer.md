@@ -38,7 +38,7 @@ model: opus
 | `review/rule-canary` | 規約テストを足した・変えた差分に、`CanaryRulesTest` の見本（当たるべき／当たってはいけない）が足されているか |
 | `review/public-repo` | 差分・PR 説明・記録に秘密情報や個人情報が入っていないか |
 | `review/rfc-conformance` | 認可・トークン・ディスカバリ・クライアントの設定・ID トークン・（v0.17）パスキーの検証（オプション・`WebAuthnRelyingPartyOperations`）を変える差分で、`docs/rfc-conformance.md` の該当行（扱い・確かめるもの）が今の振る舞いと合っているか。新しいエンドポイント・パラメータ・グラントを足したのに行が無くないか。表の要約が RFC・WebAuthn の要件と食い違っていないか（登録簿の値＝`amr` 等は、定義の文言まで照らす） |
-| `review/docs-sync` | 規約・環境変数・判断が `docs/harness.md`・`CLAUDE.md`・`.env.example`・README に反映されているか。（2026-12-26）CI の段の名前と CLAUDE.md の docs の版は規約 `docs/ci-steps`・`docs/version-sync` が見るので、ここでは**中身**（環境変数の説明に起動が止まる条件と影響があるか・版の要約がその版の中身と合うか）を見る |
+| `review/docs-sync` | 規約・環境変数・判断が `docs/harness.md`・`CLAUDE.md`・`.env.example`・README に反映されているか。（2026-12-26）CI の段の名前と CLAUDE.md の docs の版は規約 `docs/ci-steps`・`docs/version-sync` が見るので、ここでは**中身**（環境変数の説明に起動が止まる条件と影響があるか・版の要約がその版の中身と合うか）を見る。（2026-12-29）**ADR（`docs/adr/`）**：戻せない判断（データの形・公開する API・認証の方式・利用者に見える仕様）を入れた・変えた差分に、ADR が足されているか。前の ADR の「決めたこと」（数え方・振る舞い・データの形。既定の値だけの変更は ADR が指す docs が正なので、そちらが直っているかを見る）と食い違う変更なのに、新しい ADR を足さず、古い方の状態も「置き換えた（→ NNNN）」にしていないか。ADR の一覧・見出し・指しているテスト・節・環境変数・ファイルがあるかは規約 `docs/adr-sync` が見るので、ここでは**中身**を見る |
 | `review/db-portability` | （2026-12-26）テストの H2 と本番の PostgreSQL で振る舞いが違いうる変更：トランザクションの中で例外を握りつぶす（PostgreSQL ではトランザクションが中断状態になり、後の文が失敗する）・ロックを持つ範囲・ALTER や移し替えを PostgreSQL で一度は動かしたか・SQL の方言 |
 | `review/harness-input` | （2026-12-26）ハーネス（`.claude/hooks/`・収集のワークフロー）に外から入る値（PR 説明・CI のアーティファクト・fork からの実行・コメント）を、出どころを確かめずに信じていないか。書き込みのトークンが、外の入力を処理する段に残っていないか |
 
