@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS users (
 -- id の無い表（v0.19 まで）には列を足す。値を入れて NOT NULL にするのは InternalUserIdMigration
 ALTER TABLE users ADD COLUMN IF NOT EXISTS id varchar(36);
 CREATE UNIQUE INDEX IF NOT EXISTS users_id ON users (id);
+-- 登録の画面から作った日時（docs/deploy.md §10）。ほかの経路で作った利用者は NULL。全体の上限はこれがある行を数え、自動で消すのもこれがある行だけ
+ALTER TABLE users ADD COLUMN IF NOT EXISTS signed_up_at timestamp with time zone;
 
 CREATE TABLE IF NOT EXISTS oauth2_registered_client (
     id varchar(100) NOT NULL,

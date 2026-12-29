@@ -21,6 +21,9 @@ public final class SecurityConstants {
     public static final String FORGOT_PASSWORD_PREFIX = "/forgot-password/**";
     public static final String RESET_PASSWORD_PREFIX = "/reset-password/**";
 
+    // 誰でも登録できる画面（docs/deploy.md §10）
+    public static final String SIGNUP_URL = "/signup";
+
     // Static Resources
     public static final String CSS_Resources = "/css/**";
     public static final String IMAGES_Resources = "/images/**";

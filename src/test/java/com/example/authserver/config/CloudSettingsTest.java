@@ -25,7 +25,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "app.spa-origin=https://spa.example.com",
-        "server.forward-headers-strategy=native"})
+        "server.forward-headers-strategy=native",
+        // 専用のメモリの DB にする。起動のときに spa-client の戻り先をこの origin で登録し直すので、共有の DB だと、
+        // 後で使い回される既定の起動のテスト（PublicClientFlowTest など）の戻り先が合わなくなる（テストの順番しだいで落ちた）
+        "spring.datasource.url=jdbc:h2:mem:cloud-settings;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH"})
 class CloudSettingsTest {
 
     private static final HttpClient HTTP = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();

@@ -20,6 +20,9 @@
             <div th:if="${param.error}" class="alert alert-error">
                 Invalid username or password.
             </div>
+            <div th:if="${param.signedup}" class="alert alert-success">
+                Account created. Sign in with your new username and password.
+            </div>
             <div th:if="${param.logout}" class="alert alert-success">
                 You have been logged out.
             </div>
@@ -36,6 +39,9 @@
                 </div>
             </div>
             <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+            <div th:if="${signupEnabled}" style="margin-top: 15px; text-align: center;">
+                <a th:href="@{/signup}">Create an account</a>
+            </div>
         </form>
 
         <div style="text-align: center; margin-top: 15px;">
