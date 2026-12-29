@@ -33,12 +33,29 @@ class DocsSyncRulesTest {
     static final String RENDER = "config/render-env";
     static final String RLS = "db/rls-all-tables";
     static final String DB_CA = "db/ca-in-image";
+    static final String ADR = "docs/adr-sync";
 
     private static final Path CI = Paths.get(".github/workflows/ci.yml");
     private static final Path HARNESS = Paths.get("docs/harness.md");
     private static final Path CLAUDE = Paths.get("CLAUDE.md");
     private static final Path DOCS = Paths.get("docs");
     private static final Path RENDER_YAML = Paths.get("render.yaml");
+    private static final Path ADR_DIR = Paths.get("docs/adr");
+    private static final Path TEST_JAVA = Paths.get("src/test/java");
+    /** 環境変数の名前が書いてあるはずのファイル（ADR が指す名前が、どこかにあれば通る）。 */
+    private static final List<Path> ENV_SOURCES = List.of(Paths.get(".env.example"), Paths.get("render.yaml"),
+            Paths.get("src/main/resources/application.properties"));
+
+    /** ADR の見出し（この順で、全部ある。docs/adr/README.md）。 */
+    static final List<String> ADR_HEADINGS = List.of("状態", "背景", "決めたこと", "比べた案", "結果", "確かめ方", "関連");
+    private static final Pattern ADR_FILE = Pattern.compile("^(\\d{4})-[a-z0-9-]+\\.md$");
+    /** README の一覧の行（`| [0001](0001-x.md) | 判断 | 状態 |`）。 */
+    private static final Pattern ADR_ROW = Pattern.compile("(?m)^\\|\\s*\\[(\\d{4})\\]\\(([^)]+)\\)\\s*\\|[^|]*\\|\\s*([^|]*?)\\s*\\|\\s*$");
+    private static final Pattern ADR_STATE = Pattern.compile("^(提案|採用|やめた|置き換えた（→ (\\d{4})）)");
+    private static final Pattern ADR_TEST = Pattern.compile("`([A-Z]\\w*Test)`");
+    private static final Pattern ADR_SECTION = Pattern.compile("`(docs/[\\w./-]+\\.md)`\\s*((?:§\\d+(?:\\.\\d+)*(?:・)?)+)");
+    private static final Pattern ADR_ENV = Pattern.compile("`([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?:=[^`]*)?`");
+    private static final Pattern ADR_PATH = Pattern.compile("`((?:[\\w.-]+/)+[\\w.-]+\\.(?:java|js|md|yml|yaml|json|properties|sql|py))`");
 
     /** render.yaml に値を書いてよい環境変数（秘密でも、作るまで決まらない URL でもないもの）。ほかは Render の画面で入れる（docs/deploy.md）。 */
     static final Set<String> PLAIN_VALUES = Set.of("FORWARD_HEADERS_STRATEGY", "CLIENT_IP_HEADER", "NODE_VERSION");
@@ -399,6 +416,152 @@ class DocsSyncRulesTest {
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
     }
 
+    @Test
+    void ADRは一覧と見出しがそろい_指すものが今もある() throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest");
+        Map<String, String> adrs = new LinkedHashMap<String, String>();
+        try (Stream<Path> s = Files.list(ADR_DIR)) {
+            for (Path p : s.filter(p -> !p.getFileName().toString().equals("README.md") && p.toString().endsWith(".md")).sorted()
+                    .collect(Collectors.toList())) {
+                adrs.put(p.getFileName().toString(), read(p));
+            }
+        }
+        Set<String> tests;
+        try (Stream<Path> s = Files.walk(TEST_JAVA)) {
+            tests = s.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(".java")).map(n -> n.substring(0, n.length() - 5))
+                    .collect(Collectors.toSet());
+        }
+        Map<String, String> docs = new LinkedHashMap<String, String>();
+        try (Stream<Path> s = Files.list(DOCS)) {
+            for (Path p : s.filter(p -> p.toString().endsWith(".md")).collect(Collectors.toList())) {
+                docs.put(p.toString().replace('\\', '/'), read(p));
+            }
+        }
+        StringBuilder env = new StringBuilder();
+        for (Path p : ENV_SOURCES) {
+            env.append(read(p)).append('\n');
+        }
+        checkAdr(ADR_DIR.resolve("README.md"), read(ADR_DIR.resolve("README.md")), adrs, tests, docs, env.toString(),
+                path -> Files.exists(Paths.get(path)), v);
+        if (adrs.isEmpty()) {
+            v.add(ADR_DIR, 1, null, ADR, "ADR が1件も見つからない（規約が黙って何も見なくなっている）",
+                    "`docs/adr/NNNN-<内容>.md` の形で置く。ADR をやめたのなら、この規約を消す（docs/harness.md §3.1）", "docs/adr/README.md");
+        }
+        v.assertNone();
+    }
+
+    /**
+     * ADR（docs/adr/）の字面で見られる食い違い（docs/harness.md §3.1 `docs/adr-sync`・§7.29）。
+     * 中身が今の振る舞いと合っているかは見ない（reviewer の `review/docs-sync`）。
+     * <ul>
+     * <li>ファイル名が `NNNN-<小文字・数字・->.md`。README の一覧と、ファイルが1対1。番号の重なりが無い</li>
+     * <li>見出しが {@link #ADR_HEADINGS} の順にそろう</li>
+     * <li>状態が「提案／採用／やめた／置き換えた（→ NNNN）」で始まり、一覧の状態も同じ言葉で始まる。置き換え先の ADR がある</li>
+     * <li>指しているテストのクラス・docs の節・環境変数・ファイルが今もある（名前を変えた・節を振り直したのに ADR を直し忘れる）</li>
+     * </ul>
+     */
+    static void checkAdr(Path readme, String readmeText, Map<String, String> adrs, Set<String> tests, Map<String, String> docs,
+            String envText, java.util.function.Predicate<String> exists, Violations v) {
+        String basis = "docs/adr/README.md／docs/harness.md §3.1（`docs/adr-sync`）・§7.29";
+        Map<String, String> rowState = new LinkedHashMap<String, String>();
+        Map<String, String> numbers = new LinkedHashMap<String, String>();
+        Matcher row = ADR_ROW.matcher(readmeText);
+        while (row.find()) {
+            String file = row.group(2);
+            int line = lineOf(readmeText, row.start());
+            if (!adrs.containsKey(file)) {
+                v.add(readme, line, null, ADR, "一覧の `" + file + "` が無い", "ファイル名を一覧と合わせる（ADR は消さず、状態を「やめた」にする）", basis);
+            } else if (!file.startsWith(row.group(1) + "-")) {
+                v.add(readme, line, null, ADR, "一覧の番号 " + row.group(1) + " と、指すファイル `" + file + "` の番号が違う", "番号とファイル名を合わせる", basis);
+            }
+            rowState.put(file, row.group(3));
+        }
+        for (Map.Entry<String, String> e : adrs.entrySet()) {
+            String file = e.getKey();
+            String text = e.getValue();
+            Path path = ADR_DIR.resolve(file);
+            Matcher name = ADR_FILE.matcher(file);
+            if (!name.matches()) {
+                v.add(path, 1, null, ADR, "ファイル名が `NNNN-<小文字・数字・->.md` の形でない", "`0004-login-limit.md` のような名前にする", basis);
+            } else if (numbers.put(name.group(1), file) != null) {
+                v.add(path, 1, null, ADR, "番号 " + name.group(1) + " が `" + numbers.get(name.group(1)) + "` と重なっている", "空いている次の番号にする", basis);
+            }
+            if (!rowState.containsKey(file)) {
+                v.add(readme, 1, null, ADR, "`" + file + "` が一覧に無い", "README の一覧に `| [NNNN](" + file + ") | 判断 | 状態 |` の行を足す", basis);
+            }
+            String[] lines = text.split("\n", -1);
+            List<String> headings = new ArrayList<String>();
+            String state = null;
+            for (int i = 0; i < lines.length; i++) {
+                if (lines[i].startsWith("## ")) {
+                    headings.add(lines[i].substring(3).trim());
+                    if (lines[i].equals("## 状態")) {
+                        for (int j = i + 1; j < lines.length && state == null; j++) {
+                            if (!lines[j].isBlank()) {
+                                state = lines[j].trim();
+                            }
+                        }
+                    }
+                }
+            }
+            if (!headings.equals(ADR_HEADINGS)) {
+                v.add(path, 1, null, ADR, "見出し（`## `）が " + headings + " で、決まった " + ADR_HEADINGS + " と違う",
+                        "決まった見出しを、この順で全部書く（書くことが無ければ「なし」と書く）", basis);
+            }
+            Matcher st = state == null ? null : ADR_STATE.matcher(state);
+            if (st == null || !st.find()) {
+                v.add(path, 1, null, ADR, "状態が「提案／採用／やめた／置き換えた（→ NNNN）」で始まっていない",
+                        "`## 状態` の次の行を、その言葉で始める", basis);
+            } else {
+                String word = st.group(1);
+                String listed = rowState.get(file);
+                if (listed != null && !listed.startsWith(word)) {
+                    v.add(readme, 1, null, ADR, "`" + file + "` の状態が、ADR では「" + word + "」、一覧では「" + listed + "」",
+                            "一覧の状態を ADR に合わせる（置き換えたなら、古い方と新しい方の両方）", basis);
+                }
+                if (st.group(2) != null && adrs.keySet().stream().noneMatch(f -> f.startsWith(st.group(2) + "-"))) {
+                    v.add(path, 1, null, ADR, "置き換え先の ADR " + st.group(2) + " が無い", "置き換え先の番号を直す", basis);
+                }
+            }
+            for (int i = 0; i < lines.length; i++) {
+                String l = lines[i];
+                Matcher t = ADR_TEST.matcher(l);
+                while (t.find()) {
+                    if (!tests.contains(t.group(1))) {
+                        v.add(path, i + 1, l, ADR, "テスト `" + t.group(1) + "` が src/test に無い", "名前を変えた・消したなら、ADR の名前を今のテストに直す", basis);
+                    }
+                }
+                Matcher sec = ADR_SECTION.matcher(l);
+                while (sec.find()) {
+                    String doc = docs.get(sec.group(1));
+                    if (doc == null) {
+                        v.add(path, i + 1, l, ADR, "`" + sec.group(1) + "` が無い", "docs の場所を直す", basis);
+                        continue;
+                    }
+                    for (String n : sec.group(2).split("・")) {
+                        String num = n.replace("§", "").trim();
+                        if (!num.isEmpty() && !Pattern.compile("(?m)^#{2,4} " + Pattern.quote(num) + "\\.?\\s").matcher(doc).find()) {
+                            v.add(path, i + 1, l, ADR, "`" + sec.group(1) + "` に §" + num + " の見出しが無い", "節を振り直したなら、ADR の節の番号を直す", basis);
+                        }
+                    }
+                }
+                Matcher en = ADR_ENV.matcher(l);
+                while (en.find()) {
+                    if (!Pattern.compile("(?<![A-Z0-9_])" + Pattern.quote(en.group(1)) + "(?![A-Z0-9_])").matcher(envText).find()) {
+                        v.add(path, i + 1, l, ADR, "環境変数 `" + en.group(1) + "` が `.env.example`・`render.yaml`・既定の properties のどれにも無い",
+                                "名前を変えたなら ADR を直す。消したなら、新しい ADR で判断を足す", basis);
+                    }
+                }
+                Matcher fp = ADR_PATH.matcher(l);
+                while (fp.find()) {
+                    if (!exists.test(fp.group(1))) {
+                        v.add(path, i + 1, l, ADR, "ファイル `" + fp.group(1) + "` が無い", "動かした・消したなら、ADR の場所を直す", basis);
+                    }
+                }
+            }
+        }
+    }
+
     // ---- カナリア（見本。記録しない） ----
 
     private static final String CI_SAMPLE = "      - run: python3 x.py ci --steps \"verify=${{ a }},e2e=${{ b }}\"\n";
@@ -660,5 +823,56 @@ class DocsSyncRulesTest {
         got.add(headerVersion("# T\n\nv0.4（2026）\n"));
         got.add(headerVersion("# T\n\n本文\n"));
         assertThat(got).containsExactly("0.26", "0.4", null);
+    }
+
+    private static final String ADR_README = "| 番号 | 判断 | 状態 |\n|---|---|---|\n| [0001](0001-a.md) | 判断 | 採用（2026-12-29） |\n";
+    private static final String ADR_SAMPLE = "# 0001 a\n\n## 状態\n\n採用（2026-12-29 利用者）\n\n## 背景\n\nx\n\n## 決めたこと\n\n"
+            + "`SIGNUP_ENABLED=false` で閉じる\n\n## 比べた案\n\nx\n\n## 結果\n\nx\n\n## 確かめ方\n\n- `SignupTest`・`e2e/tests/a.spec.js`\n\n"
+            + "## 関連\n\n- `docs/deploy.md` §1・§10.2\n";
+    private static final Map<String, String> ADR_DOCS = Map.of("docs/deploy.md", "# d\n\n## 1. 判断\n\n### 10.2 確かめ\n");
+
+    private static List<String> adrHits(String readme, Map<String, String> adrs) {
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkAdr(Paths.get("docs/adr/README.md"), readme, adrs, Set.of("SignupTest"), ADR_DOCS, "SIGNUP_ENABLED=true\n",
+                p -> Set.of("e2e/tests/a.spec.js", "docs/deploy.md").contains(p), v);
+        return v.ruleIds();
+    }
+
+    @Test
+    void ADRがそろっていれば当たらない() {
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE))).isEmpty();
+        // 置き換えた ADR と、置き換え先
+        String old = ADR_SAMPLE.replace("採用（2026-12-29 利用者）", "置き換えた（→ 0002）");
+        String readme = ADR_README.replace("採用（2026-12-29）", "置き換えた（→ 0002）") + "| [0002](0002-b.md) | 判断 | 採用 |\n";
+        assertThat(adrHits(readme, new java.util.TreeMap<String, String>(Map.of("0001-a.md", old, "0002-b.md", ADR_SAMPLE)))).isEmpty();
+    }
+
+    @Test
+    void ADRの一覧や見出しや状態が崩れれば当たる() {
+        // 一覧に無い・一覧にあってファイルが無い・名前の形が違う
+        assertThat(adrHits("| 番号 | 判断 | 状態 |\n", Map.of("0001-a.md", ADR_SAMPLE))).containsExactly(ADR);
+        assertThat(adrHits(ADR_README + "| [0002](0002-b.md) | 判断 | 採用 |\n", Map.of("0001-a.md", ADR_SAMPLE))).containsExactly(ADR);
+        assertThat(adrHits(ADR_README.replace("0001-a.md", "0001-A.md"), Map.of("0001-A.md", ADR_SAMPLE))).containsExactly(ADR);
+        assertThat(adrHits(ADR_README.replace("[0001]", "[0002]"), Map.of("0001-a.md", ADR_SAMPLE))).containsExactly(ADR);
+        // 見出しが欠ける・順番が違う
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("## 比べた案\n\nx\n\n", "")))).containsExactly(ADR);
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("## 背景", "## 背景X")))).containsExactly(ADR);
+        // 状態の言葉が違う・一覧と食い違う・置き換え先が無い
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("採用（2026", "決定（2026")))).contains(ADR);
+        assertThat(adrHits(ADR_README.replace("採用（2026-12-29）", "提案"), Map.of("0001-a.md", ADR_SAMPLE))).containsExactly(ADR);
+        String replaced = ADR_SAMPLE.replace("採用（2026-12-29 利用者）", "置き換えた（→ 0009）");
+        assertThat(adrHits(ADR_README.replace("採用（2026-12-29）", "置き換えた（→ 0009）"), Map.of("0001-a.md", replaced))).containsExactly(ADR);
+    }
+
+    @Test
+    void ADRが指すテストや節や環境変数やファイルが無ければ当たる() {
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("`SignupTest`", "`SignupOldTest`")))).containsExactly(ADR);
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("§10.2", "§10.3")))).containsExactly(ADR);
+        // 前だけ同じ節（§1 と §10）を取り違えない
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("§1・", "§10・")))).containsExactly(ADR);
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("`docs/deploy.md`", "`docs/deploy2.md`")))).contains(ADR);
+        // 前だけ同じ名前（SIGNUP_ENABLED と SIGNUP_ENABLE）を取り違えない
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("SIGNUP_ENABLED=false", "SIGNUP_ENABLE")))).containsExactly(ADR);
+        assertThat(adrHits(ADR_README, Map.of("0001-a.md", ADR_SAMPLE.replace("a.spec.js", "b.spec.js")))).containsExactly(ADR);
     }
 }
