@@ -402,9 +402,9 @@
     },
     {
       "id": "login-blocked-before-password",
-      "file": "src/main/java/com/example/authserver/web/LoginRateLimitFilter.java",
-      "find": "if (limiter.isBlocked(username, client)) {",
-      "replace": "if (false && limiter.isBlocked(username, client)) {",
+      "file": "src/main/java/com/example/authserver/config/RateLimitedAuthenticationManager.java",
+      "find": "if (!limiter.tryBegin(username, client)) {",
+      "replace": "if (false && !limiter.tryBegin(username, client)) {",
       "runner": "maven",
       "tests": "LoginRateLimitTest",
       "why": "上限に達しても断らなければ、パスワードを当て続けられる",
@@ -417,7 +417,7 @@
       "replace": "",
       "runner": "maven",
       "tests": "LoginRateLimitTest",
-      "why": "送り元ごとに数えなければ、1つの送り元から利用者名を変えて当て続けられる（パスワードの総当たりの横展開）",
+      "why": "送り元ごとに数えなければ、1つの送り元から利用者名を変えて当て続けられる",
       "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
     },
     {
@@ -431,13 +431,43 @@
       "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
     },
     {
-      "id": "login-counts-tomcat-remote-addr",
-      "file": "src/main/java/com/example/authserver/web/LoginRateLimitFilter.java",
-      "find": "SignupRateLimiter.clientKey(request.getRemoteAddr())",
-      "replace": "SignupRateLimiter.clientKey(request.getHeader(\"X-Forwarded-For\") != null ? request.getHeader(\"X-Forwarded-For\") : request.getRemoteAddr())",
+      "id": "login-counts-each-client",
+      "file": "src/main/java/com/example/authserver/config/RateLimitedAuthenticationManager.java",
+      "find": "SignupRateLimiter.clientKey(remoteAddress(authentication))",
+      "replace": "SignupRateLimiter.clientKey(null)",
       "runner": "maven",
       "tests": "LoginRateLimitTest",
-      "why": "送り元をアプリがヘッダーから読むと、ヘッダーを変えるだけで回数制限を逃れられる",
+      "why": "送り元を Tomcat が決めたものから取らないと、全員が1つの送り元にまとまり、1人の失敗でほかの人まで止まる（または送り元の上限が効かない）",
+      "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
+    },
+    {
+      "id": "login-success-keeps-client-failures",
+      "file": "src/main/java/com/example/authserver/service/LoginAttemptLimiter.java",
+      "find": "perPair.reset(user + \"\\n\" + client);\n        perClient.subtract(client);",
+      "replace": "perPair.reset(user + \"\\n\" + client);\n        perClient.reset(client);",
+      "runner": "maven",
+      "tests": "LoginAttemptLimiterTest",
+      "why": "成功で送り元の数まで戻すと、自分の利用者名で時々成功しながら、ほかの利用者名を当て続けられる（reviewer の指摘 R3）",
+      "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
+    },
+    {
+      "id": "login-refused-not-counted",
+      "file": "src/main/java/com/example/authserver/service/LoginAttemptLimiter.java",
+      "find": "            return false;\n        }\n        perPair.add(",
+      "replace": "            perClient.add(client, now);\n            return false;\n        }\n        perPair.add(",
+      "runner": "maven",
+      "tests": "LoginRateLimitTest",
+      "why": "断った送信も数えると、止められた後も送り続けるだけで、同じ送り元のほかの利用者まで止まり続ける",
+      "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
+    },
+    {
+      "id": "reauth-failures-counted",
+      "file": "src/main/java/com/example/authserver/web/ReauthenticateController.java",
+      "find": "if (!attempts.tryBegin(key, client)) {",
+      "replace": "if (false && !attempts.tryBegin(key, client)) {",
+      "runner": "maven",
+      "tests": "LoginRateLimitTest",
+      "why": "入れ直しの失敗を数えないと、盗んだセッションからパスワードを当て続け、パスキーを登録できる（reviewer の指摘 Y3）",
       "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
     }
   ]

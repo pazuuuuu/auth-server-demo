@@ -109,6 +109,34 @@ class LoginRateLimitTest {
     }
 
     @Test
+    void 利用者名の前後の空白を変えても同じ利用者として数える() throws Exception {
+        // ログインのフィルタは前後の空白を落としてから確かめる。数えも落とした後の名前で（reviewer の指摘 R1）
+        fail(" frank", "192.0.2.1", 1);
+        fail("frank\t", "192.0.2.1", 1);
+        fail("frank ", "192.0.2.1", 1);
+        mvc.perform(login("frank", PASSWORD, "192.0.2.1")).andExpect(redirectedUrl("/login?locked")).andExpect(unauthenticated());
+    }
+
+    @Test
+    void 入れ直しの画面の失敗も数え_ログインの利用者名とは別に数える() throws Exception {
+        org.springframework.mock.web.MockHttpSession session = (org.springframework.mock.web.MockHttpSession) mvc
+                .perform(login("grace", PASSWORD, "192.0.2.3")).andExpect(authenticated()).andReturn().getRequest().getSession();
+        for (int i = 0; i < 3; i++) {
+            mvc.perform(reauth(session, "wrong-" + i)).andExpect(redirectedUrl("/reauthenticate?error"));
+        }
+        mvc.perform(reauth(session, PASSWORD)).andExpect(redirectedUrl("/reauthenticate?locked"));
+        // 別の送り元からのログインは止めない（利用者名の単位は別。送り元は共有）
+        mvc.perform(login("grace", PASSWORD, "192.0.2.4")).andExpect(authenticated());
+    }
+
+    private static MockHttpServletRequestBuilder reauth(org.springframework.mock.web.MockHttpSession session, String password) {
+        return post("/reauthenticate").session(session).with(csrf()).with((r) -> {
+            r.setRemoteAddr("192.0.2.3");
+            return r;
+        }).param("password", password);
+    }
+
+    @Test
     void 断ったことをログインの画面に出す() throws Exception {
         mvc.perform(get("/login?locked")).andExpect(content().string(
                 org.hamcrest.Matchers.containsString("Too many failed sign-in attempts. Please try again later.")));

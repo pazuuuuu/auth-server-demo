@@ -1,5 +1,7 @@
 package com.example.authserver.config;
 
+import java.util.Map;
+
 import org.springframework.beans.factory.annotation.Value;
 
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -10,7 +12,6 @@ import com.example.authserver.data.LoginNameUserDetailsService;
 import com.example.authserver.data.User;
 import com.example.authserver.data.UserRepository;
 import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.authentication.DefaultAuthenticationEventPublisher;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -44,7 +45,8 @@ import org.springframework.security.web.webauthn.authentication.WebAuthnAuthenti
 import org.springframework.context.ApplicationEventPublisher;
 import com.example.authserver.web.PasskeyRegistrationRejectedFilter;
 import com.example.authserver.web.ReauthenticationRequiredFilter;
-import com.example.authserver.web.LoginRateLimitFilter;
+import com.example.authserver.service.LoginLockedException;
+import org.springframework.security.web.authentication.ExceptionMappingAuthenticationFailureHandler;
 import com.example.authserver.service.LoginAttemptLimiter;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
@@ -130,7 +132,7 @@ public class SecurityConfig {
         http
             // フォームのログインは利用者名で探す（ログインした後の名前は内部 ID＝docs/harness.md §7.14）。
             // 親の認証マネージャー（ID で探す UserDetailsService の Bean）には流さない：利用者名の欄に ID を入れてもログインさせない
-            .authenticationManager(passwordLoginManager(users, passwordEncoder, events))
+            .authenticationManager(new RateLimitedAuthenticationManager(passwordLoginManager(users, passwordEncoder, events), loginAttempts))
             // 上のチェーンはトークンの窓口を POST、userinfo を GET・POST だけ受けるので、ブラウザの事前確認（OPTIONS）はこちらに来る。
             // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）
             .cors((cors) -> cors.configurationSource(browserClientCors))
@@ -153,6 +155,8 @@ public class SecurityConfig {
             // authorization server filter chain
             .formLogin(form -> form
                 .loginPage(SecurityConstants.LOGIN_URL)
+                // 失敗の回数の上限で断ったときは ?locked（docs/deploy.md §11）。ほかの失敗は今までどおり ?error
+                .failureHandler(loginFailureHandler())
                 .permitAll()
             )
             // RP ID・origin と検証の強さは webAuthnRelyingPartyOperations の Bean が決める（DSL の rpId 等は Bean があると使われない）
@@ -161,14 +165,19 @@ public class SecurityConfig {
             // WebAuthn のフィルタ（認可のフィルタの直前）より前・CSRF の確認の後に置く
             .addFilterAfter(new ReauthenticationRequiredFilter(clock.getIfAvailable(Clock::systemUTC)), CsrfFilter.class)
             // 登録の検証で落ちた応答を 500 ではなく 400 にする（§7.18）。Spring の登録のフィルタより前（外側）に置く
-            .addFilterAfter(new PasskeyRegistrationRejectedFilter(), CsrfFilter.class)
-            // パスワードのログインの失敗の回数の制限（docs/deploy.md §11）。CSRF の確認の後・ログインのフィルタの前
-            .addFilterBefore(new LoginRateLimitFilter(loginAttempts), UsernamePasswordAuthenticationFilter.class);
+            .addFilterAfter(new PasskeyRegistrationRejectedFilter(), CsrfFilter.class);
 
         SecurityFilterChain chain = http.build();
         sameSessionHandlingAsPasswordLogin(chain, http.getSharedObject(SessionAuthenticationStrategy.class), events,
                 new ProviderManager(new PasskeyLoginAuthenticationProvider(relyingPartyOperations, userDetailsService)));
         return chain;
+    }
+
+    static ExceptionMappingAuthenticationFailureHandler loginFailureHandler() {
+        ExceptionMappingAuthenticationFailureHandler handler = new ExceptionMappingAuthenticationFailureHandler();
+        handler.setDefaultFailureUrl(SecurityConstants.LOGIN_URL + "?error");
+        handler.setExceptionMappings(Map.of(LoginLockedException.class.getName(), SecurityConstants.LOGIN_URL + "?locked"));
+        return handler;
     }
 
     static AuthenticationManager passwordLoginManager(UserRepository users, PasswordEncoder passwordEncoder,

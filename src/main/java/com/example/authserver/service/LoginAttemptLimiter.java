@@ -20,7 +20,9 @@ import org.springframework.stereotype.Component;
  * <li>送り元：{@code app.login.max-failures-per-client}（1つの送り元から、利用者名を変えて当て続けない）</li>
  * <li>利用者名：{@code app.login.max-failures-per-user}（送り元を変えて1人を狙わない。大きめにして、他人が本人を締め出しにくくする）</li>
  * </ul>
- * どれかが上限に達していたら、パスワードを確かめる前に断る（断った分は数えない）。成功したら、その組の数だけ戻す。
+ * どれかが上限に達していたら、パスワードを確かめる前に断る（断った分は数えない）。
+ * 確かめる前に失敗として1つ数えておき（予約）、成功なら送り元・利用者名の予約を戻して組の数を0に、確かめられなかった（内部の誤り）なら
+ * 予約を全部戻す。確かめと数えを1つのロックで行うので、同時に送っても上限を超えて確かめない（reviewer の指摘 Y1）。
  * 利用者がいない名前も同じに数える（いるかどうかを、断り方で分からせない）。メモリに持つので、再起動で数え直しになる。
  * 覚えておく数にも上限があり、あふれたら新しい鍵は数えない（ログインできなくする向きには倒さない。断るのは数えている鍵だけ）。
  */
@@ -53,25 +55,36 @@ public class LoginAttemptLimiter {
         this.clock = clock;
     }
 
-    /** どれかの単位で上限に達していれば true（この窓の間は、正しいパスワードでも断る）。 */
-    public synchronized boolean isBlocked(String username, String client) {
+    /**
+     * パスワードを確かめてよいか。どれかの単位で上限に達していれば false（数えない。この窓の間は、正しいパスワードでも断る）。
+     * true なら、失敗として1つ数えておく（予約）。確かめた後に {@link #succeeded} か {@link #abandoned} を呼ぶ（失敗なら何もしない）。
+     */
+    public synchronized boolean tryBegin(String username, String client) {
         Instant now = clock.instant();
         String user = user(username);
-        boolean blocked = perPair.reached(user + "\n" + client, now) || perClient.reached(client, now) || perUser.reached(user, now);
-        return blocked;
-    }
-
-    public synchronized void recordFailure(String username, String client) {
-        Instant now = clock.instant();
-        String user = user(username);
+        if (perPair.reached(user + "\n" + client, now) || perClient.reached(client, now) || perUser.reached(user, now)) {
+            return false;
+        }
         perPair.add(user + "\n" + client, now);
         perClient.add(client, now);
         perUser.add(user, now);
+        return true;
     }
 
-    /** 成功したら、その組の数だけ戻す（送り元・利用者名の数は残す：当てた後に数を戻して続けられないように）。 */
-    public synchronized void recordSuccess(String username, String client) {
-        perPair.reset(user(username) + "\n" + client);
+    /** 成功：組の数を0に、送り元・利用者名は予約だけ戻す（それまでの失敗は残す：当てた後に数を戻して続けられないように）。 */
+    public synchronized void succeeded(String username, String client) {
+        String user = user(username);
+        perPair.reset(user + "\n" + client);
+        perClient.subtract(client);
+        perUser.subtract(user);
+    }
+
+    /** 確かめられなかった（DB が落ちているなど）：予約を全部戻す。 */
+    public synchronized void abandoned(String username, String client) {
+        String user = user(username);
+        perPair.subtract(user + "\n" + client);
+        perClient.subtract(client);
+        perUser.subtract(user);
     }
 
     private static String user(String username) {
@@ -133,6 +146,13 @@ public class LoginAttemptLimiter {
 
         void reset(String key) {
             windows.remove(key);
+        }
+
+        void subtract(String key) {
+            Window w = windows.get(key);
+            if (w != null && w.count() > 0) {
+                windows.put(key, new Window(w.start(), w.count() - 1, w.warned()));
+            }
         }
     }
 }
