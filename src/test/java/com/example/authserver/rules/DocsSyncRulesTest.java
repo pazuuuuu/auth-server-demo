@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * docs どうし・docs と CI の食い違いのうち、字面で判定できるもの（docs/harness.md §3.1・§7.21）。
- * あわせて、クラウドに置く設定（`render.yaml`・PostgreSQL だけで流す SQL）のうち、テストでは流れないので字面で見るもの（§7.23）。
+ * あわせて、クラウドに置く設定（`render.yaml`・PostgreSQL だけで流す SQL・`Dockerfile` の DB の CA）のうち、テストでは流れないので字面で見るもの（§7.23・§7.25）。
  * 週次レポートの分析で、reviewer が何度も見つけていた形（`review/docs-sync`）を、前の段に移した。
  * 名前が *RulesTest なので Stop フックでも流れる（ただし Stop フックは `src/`・`pom.xml` の変更でしか流れない＝docs・CLAUDE.md・ci.yml だけの変更では流れない。`/pre-pr` と CI で必ず流れる）。
  * 見本（カナリア）はこのクラスの中に置く（{@code RfcConformanceRulesTest} と同じ）。
@@ -32,6 +32,7 @@ class DocsSyncRulesTest {
     static final String VERSION = "docs/version-sync";
     static final String RENDER = "config/render-env";
     static final String RLS = "db/rls-all-tables";
+    static final String DB_CA = "db/ca-in-image";
 
     private static final Path CI = Paths.get(".github/workflows/ci.yml");
     private static final Path HARNESS = Paths.get("docs/harness.md");
@@ -47,6 +48,10 @@ class DocsSyncRulesTest {
     private static final Path SCHEMA = Paths.get("src/main/resources/schema.sql");
     private static final Path SCHEMA_PG = Paths.get("src/main/resources/schema-postgresql.sql");
     private static final Path MAIN_PROPERTIES = Paths.get("src/main/resources/application.properties");
+    private static final Path DOCKERFILE = Paths.get("Dockerfile");
+    static final Path DB_CA_FILE = Paths.get("src/main/docker/supabase-root-2021.crt");
+    /** CA の期限がこれより近ければ当たる（差し替えの準備を始める）。 */
+    static final java.time.Duration CA_MIN_REMAINING = java.time.Duration.ofDays(180);
     private static final Pattern CREATE_TABLE = Pattern.compile("(?im)^\\s*CREATE TABLE IF NOT EXISTS\\s+(\\w+)");
 
     /** CI の `--steps "verify=…,rp=…"` の段の名前。 */
@@ -178,6 +183,69 @@ class DocsSyncRulesTest {
             v.add(props, 1, null, RLS, "既定の properties で、PostgreSQL だけの SQL（RLS）を schema.sql の後に流す設定が無い",
                     "`spring.sql.init.platform=postgresql` と `spring.sql.init.schema-locations=classpath:schema.sql,optional:classpath:schema-${spring.sql.init.platform}.sql` を書く",
                     "docs/deploy.md §2・§4／docs/harness.md §7.23");
+        }
+    }
+
+    @Test
+    void DBの証明書を確かめるCAをコンテナに入れる() throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest");
+        checkDbCa(DOCKERFILE, read(DOCKERFILE), DB_CA_FILE, Files.readAllBytes(DB_CA_FILE), java.time.Instant.now(), v);
+        v.assertNone();
+    }
+
+    /**
+     * DB の接続の `verify-full`（docs/deploy.md §4）は、Supabase の CA をコンテナの Java が信頼していないと起動で止まる。
+     * `Dockerfile` は CI で作らないので字面で見る：最後の `FROM`（動かす像）の中で、`USER` を替える前に
+     * CA のファイルを `COPY` して `keytool -importcert … -cacerts` で足す／そのファイルが CA の証明書で、期限まで {@link #CA_MIN_REMAINING} 以上ある。
+     * `keytool` の `-file` は `COPY` の行き先と同じであること。
+     * （限界）Supabase が今その CA で署名しているかは見ない（置いた後に起動できるかで分かる＝docs/deploy.md §9）。
+     */
+    static void checkDbCa(Path dockerfile, String dockerText, Path caFile, byte[] caBytes, java.time.Instant now, Violations v) {
+        String[] lines = dockerText.split("\n", -1);
+        int lastFrom = -1;
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].matches("(?i)^\\s*FROM\\s.*")) {
+                lastFrom = i;
+            }
+        }
+        int copy = -1, importLine = -1, user = -1;
+        String dest = null;
+        Pattern copyLine = Pattern.compile("^\\s*COPY\\s+" + Pattern.quote(caFile.toString()) + "\\s+(\\S+)\\s*$");
+        for (int i = Math.max(lastFrom, 0); i < lines.length; i++) {
+            String l = lines[i];
+            Matcher cm = copyLine.matcher(l);
+            if (copy < 0 && cm.matches()) {
+                copy = i;
+                dest = cm.group(1);
+            }
+            if (importLine < 0 && l.matches("^\\s*RUN\\s+keytool\\s+-importcert\\s.*-cacerts\\s.*")) {
+                importLine = i;
+            }
+            if (user < 0 && l.matches("(?i)^\\s*USER\\s.*")) {
+                user = i;
+            }
+        }
+        boolean sameFile = importLine >= 0 && dest != null && lines[importLine].matches(".*\\s-file\\s+" + Pattern.quote(dest) + "(\\s.*)?$");
+        if (lastFrom < 0 || copy < 0 || importLine < copy || (user >= 0 && importLine > user) || !sameFile) {
+            v.add(dockerfile, lastFrom < 0 ? 1 : lastFrom + 1, null, DB_CA,
+                    "動かす像（最後の `FROM`）で、DB の CA（" + caFile + "）を `COPY` して `USER` の前に `keytool -importcert … -cacerts` で足していない",
+                    "`COPY " + caFile + " /tmp/db-ca.crt` と `RUN keytool -importcert -noprompt -cacerts -storepass changeit -alias … -file /tmp/db-ca.crt` を `USER app` の前に書く",
+                    "docs/deploy.md §4／docs/harness.md §7.25");
+        }
+        try {
+            java.security.cert.X509Certificate cert = (java.security.cert.X509Certificate) java.security.cert.CertificateFactory
+                    .getInstance("X.509").generateCertificate(new java.io.ByteArrayInputStream(caBytes));
+            if (cert.getBasicConstraints() < 0) {
+                v.add(caFile, 1, null, DB_CA, "DB の CA のファイルが CA の証明書ではない", "Supabase の画面の「Download certificate」で取り直す",
+                        "docs/deploy.md §4");
+            }
+            if (cert.getNotAfter().toInstant().isBefore(now.plus(CA_MIN_REMAINING))) {
+                v.add(caFile, 1, null, DB_CA, "DB の CA の期限（" + cert.getNotAfter().toInstant() + "）まで " + CA_MIN_REMAINING.toDays() + " 日を切った",
+                        "Supabase の新しい CA を確かめ、ファイルを差し替える（古い CA と並べてよい）", "docs/deploy.md §4・§7");
+            }
+        } catch (java.security.cert.CertificateException | ClassCastException ex) {
+            v.add(caFile, 1, null, DB_CA, "DB の CA のファイルが X.509 の証明書として読めない", "Supabase の画面の「Download certificate」で取り直す",
+                    "docs/deploy.md §4");
         }
     }
 
@@ -373,6 +441,78 @@ class DocsSyncRulesTest {
         assertThat(renderHits(RENDER_SAMPLE.replace("value: native", "value: none"))).containsExactly(RENDER);
         assertThat(renderHits(RENDER_SAMPLE.replace("      - key: FORWARD_HEADERS_STRATEGY\n        value: native\n", "")))
                 .containsExactly(RENDER);
+    }
+
+    private static final String DOCKER_SAMPLE = "FROM eclipse-temurin:17-jdk AS build\n"
+            + "RUN build\n"
+            + "FROM eclipse-temurin:17-jre\n"
+            + "COPY --from=build /app.jar /app/app.jar\n"
+            + "COPY src/main/docker/supabase-root-2021.crt /tmp/db-ca.crt\n"
+            + "RUN keytool -importcert -noprompt -cacerts -storepass changeit -alias supabase-root-2021 -file /tmp/db-ca.crt && rm /tmp/db-ca.crt\n"
+            + "USER app\n"
+            + "ENTRYPOINT [\"java\"]\n";
+
+    private static List<String> caHits(String docker, java.time.Instant now) throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkDbCa(DOCKERFILE, docker, DB_CA_FILE, Files.readAllBytes(DB_CA_FILE), now, v);
+        return v.ruleIds();
+    }
+
+    @Test
+    void DBのCAを動かす像にUSERの前で足していれば当たらない() throws IOException {
+        assertThat(caHits(DOCKER_SAMPLE, java.time.Instant.parse("2026-12-29T00:00:00Z"))).isEmpty();
+    }
+
+    @Test
+    void DBのCAを足していないか足す場所が違えば当たる() throws IOException {
+        java.time.Instant now = java.time.Instant.parse("2026-12-29T00:00:00Z");
+        // 足す行が無い
+        assertThat(caHits(DOCKER_SAMPLE.replaceAll("RUN keytool[^\n]*\n", ""), now)).containsExactly(DB_CA);
+        // COPY が無い
+        assertThat(caHits(DOCKER_SAMPLE.replaceAll("COPY src/main/docker[^\n]*\n", ""), now)).containsExactly(DB_CA);
+        // USER を替えた後（権限が無く失敗する）
+        assertThat(caHits(DOCKER_SAMPLE.replace("USER app\n", "").replace("COPY src/main", "USER app\nCOPY src/main"), now))
+                .containsExactly(DB_CA);
+        // build の像にだけ足した（動かす像には無い）
+        String inBuild = DOCKER_SAMPLE.replace("RUN build\n", DOCKER_SAMPLE.split("\n")[4] + "\n" + DOCKER_SAMPLE.split("\n")[5] + "\n")
+                .replaceAll("(?m)^(COPY src/main/docker[^\n]*\n)(RUN keytool[^\n]*\n)(USER)", "$3");
+        assertThat(caHits(inBuild, now)).containsExactly(DB_CA);
+    }
+
+    private static final String LEAF_CERT = "-----BEGIN CERTIFICATE-----\nMIIBgzCCASigAwIBAgIUFZk7p1uYmU/TupiqXFxPtKD27v8wCgYIKoZIzj0EAwIw\nFzEVMBMGA1UEAwwMbGVhZi5leGFtcGxlMCAXDTI2MTIyOTAxNTU0MFoYDzIxMjYx\nMjA1MDE1NTQwWjAXMRUwEwYDVQQDDAxsZWFmLmV4YW1wbGUwWTATBgcqhkjOPQIB\nBggqhkjOPQMBBwNCAATio+rW1ABqLqJNg8+BPFgqPDgcIq5W2YFsOayE7DK7egZs\nUBWvi8pOG4C/9QlQqEnGEJ8bZ0XKvF7tf2ycZ+1eo1AwTjAdBgNVHQ4EFgQUpj69\nDd0ev7PKhaL2YmJpzo+IwJIwHwYDVR0jBBgwFoAUpj69Dd0ev7PKhaL2YmJpzo+I\nwJIwDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNJADBGAiEAm4NZnwnFCZmuTAhb\nGhFGQzfcRqeBuJ13NyVa9KnIKf0CIQCZ8ybMNVckp4Aul8NrauSV3ZmUiNecaF5x\nygkV6BkfEg==\n-----END CERTIFICATE-----\n";
+
+    @Test
+    void DBのCAの行の順番やファイルが違えば当たる() throws IOException {
+        java.time.Instant now = java.time.Instant.parse("2026-12-29T00:00:00Z");
+        String[] l = DOCKER_SAMPLE.split("\n");
+        // keytool が COPY より前
+        assertThat(caHits(DOCKER_SAMPLE.replace(l[4] + "\n" + l[5] + "\n", l[5] + "\n" + l[4] + "\n"), now)).containsExactly(DB_CA);
+        // keytool の -file が COPY の行き先と違う（像を作るところで失敗する）
+        assertThat(caHits(DOCKER_SAMPLE.replace("-file /tmp/db-ca.crt", "-file /tmp/other.crt"), now)).containsExactly(DB_CA);
+    }
+
+    @Test
+    void DBのCAのファイルがCAでないか読めなければ当たる() {
+        java.time.Instant now = java.time.Instant.parse("2026-12-29T00:00:00Z");
+        // 見本そのものが「読める・CA でない」ことを先に確かめる（ルールID だけでは、どの枝で当たったか分からない＝reviewer 2周目 R1）
+        try {
+            java.security.cert.X509Certificate sample = (java.security.cert.X509Certificate) java.security.cert.CertificateFactory
+                    .getInstance("X.509").generateCertificate(new java.io.ByteArrayInputStream(LEAF_CERT.getBytes(StandardCharsets.US_ASCII)));
+            assertThat(sample.getBasicConstraints()).isEqualTo(-1);
+        } catch (java.security.cert.CertificateException ex) {
+            throw new AssertionError("見本の証明書が読めない", ex);
+        }
+        Violations leaf = new Violations("DocsSyncRulesTest", false);
+        checkDbCa(DOCKERFILE, DOCKER_SAMPLE, DB_CA_FILE, LEAF_CERT.getBytes(StandardCharsets.US_ASCII), now, leaf);
+        assertThat(leaf.ruleIds()).containsExactly(DB_CA);
+        Violations junk = new Violations("DocsSyncRulesTest", false);
+        checkDbCa(DOCKERFILE, DOCKER_SAMPLE, DB_CA_FILE, "not a certificate".getBytes(StandardCharsets.US_ASCII), now, junk);
+        assertThat(junk.ruleIds()).containsExactly(DB_CA);
+    }
+
+    @Test
+    void DBのCAの期限が近づけば当たる() throws IOException {
+        assertThat(caHits(DOCKER_SAMPLE, java.time.Instant.parse("2030-12-01T00:00:00Z"))).containsExactly(DB_CA);
     }
 
     private static List<String> stepHits(String ci, String harness) {

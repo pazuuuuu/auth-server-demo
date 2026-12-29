@@ -1,6 +1,6 @@
 # クラウドに置く（Render・Supabase）
 
-v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し・鍵の形が崩れたときのメッセージ。v0.1＝2026-12-28。認可サーバを Render の無料枠に Docker で、ブラウザだけで動くテスト用 RP（SPA）を静的サイトで置き、DB は Supabase。スマホのブラウザから試すため）。
+v0.3（2026-12-29。DB の接続を `verify-full` にした＝§4・§9。v0.2＝実際に置いて分かったこと＝§8・手順の直し・鍵の形が崩れたときのメッセージ。v0.1＝2026-12-28。認可サーバを Render の無料枠に Docker で、ブラウザだけで動くテスト用 RP（SPA）を静的サイトで置き、DB は Supabase。スマホのブラウザから試すため）。
 
 ## 1. 判断（2026-12-28 利用者）
 
@@ -10,6 +10,7 @@ v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し
 | DB | 止まっていた Supabase のプロジェクト（ムンバイ）を起こし直して使う | シンガポールに作り直す（Render と同じ地域で DB の呼び出しが速いが、作り直しになる） |
 | 誰がログインできるか | 誰でも登録できる画面を作る（次の PR）。入力は利用者名とパスワードだけ。守りは回数制限・全体の上限・一定の日数で自動で消す | 自分のデモ利用者だけ（いたずらの心配はほぼ無いが、ほかの人が自分のスマホで試せない）／メールで確かめる（送信サービスの鍵と個人情報が要る）／パスキーだけで登録（流れを作り直すので大きい）／人かどうかの確かめ（外のサービスの鍵が要る） |
 | 置く RP | SPA だけ（静的サイトは無料でも止まらない） | サーバー側の RP も（Java のサービスがもう1つ増え、15分で止まるものが2つになる） |
+| DB の証明書を確かめる CA をどこで信頼するか（2026-12-29・v0.3） | Java の信頼する CA の一覧（`cacerts`）に Supabase のルート CA を足し、`DefaultJavaSSLFactory` で使う。Supabase が公開の CA に替えても通る。見直すきっかけ：この JVM から外へ HTTPS を出す機能を足すとき（Supabase の CA がそこでも信頼される） | DB の接続だけに絞る（`sslrootcert` で CA のファイルを指す。信頼の範囲は狭いが、Supabase が CA を替えると起動で止まる） |
 | 公開する URL | Render が付ける `https://<名前>.onrender.com` | 独自ドメイン（取得と DNS の設定が要る）。要るようになったら新しい判断として決める。そのときパスキーは登録し直し |
 
 ## 2. 入れたもの
@@ -21,6 +22,8 @@ v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し
 | `render.yaml` | Render の Blueprint。認可サーバ（`auth-server-demo`・Docker）と SPA（`auth-server-demo-spa`・静的サイト）。秘密と、作るまで決まらない URL は `sync: false`（Render の画面で入れる） |
 | 設定 `SPA_ORIGIN`（`app.spa-origin`） | SPA の origin。redirect_uri・ログアウト後の戻り先・CORS がこの1つになる。https か、http の `127.0.0.1`・`[::1]` だけ。形が違えば起動しない。無ければ手元の `http://127.0.0.1:9100` |
 | `schema-postgresql.sql` | PostgreSQL のときだけ `schema.sql` の後に流す（`spring.sql.init.platform=postgresql`・`schema-locations` で順番を決める）。全部の表の RLS を有効にする（§4）。手元の H2（`scripts/run-local.sh`）は platform を `h2` にして読まない |
+| `src/main/docker/supabase-root-2021.crt` | Supabase のルート CA（`Supabase Root 2021 CA`。公開の証明書で秘密ではない。期限 2031-04-26。SHA-256 の指紋 `80:70:25:AD:…:CA:FA`）。`Dockerfile` が Java の信頼する CA に足す（公開の CA もそのまま信頼する） |
+| `DatabaseTls` | DB の URL が PostgreSQL で、手元（localhost・127.0.0.1・::1）でなければ、`sslmode=verify-full` でないと DB につなぐ前に起動を止める。`sslfactory` は `DefaultJavaSSLFactory`・`LibPQFactory` だけ、`sslhostnameverifier` は止める。見るのは作られた DataSource の実物（`spring.datasource.hikari.*` の上書き・ドライバに渡る properties も含む）。Hikari でない DataSource なら止める。URL はドライバ自身の解析で読む。メッセージに URL は出さない |
 | 設定 `PORT`（`server.port`） | 待ち受けのポート。Render が渡す。無ければ 8080 |
 | 設定 `FORWARD_HEADERS_STRATEGY`（`server.forward-headers-strategy`） | Render では `native`。TLS を終端するプロキシが付けた `X-Forwarded-Proto` 等を信じて、元の https を知る。無いとパスキーでログインしても RP に戻らない（`docs/test-rp.md` §6.1）。既定は `none` |
 
@@ -42,7 +45,7 @@ v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し
 3. **Render**：GitHub と連携し、New → Blueprint でこのリポジトリを選ぶ（`render.yaml` を読む）。聞かれる値：
    - `APP_ISSUER`・`APP_BASE_URL`：`https://auth-server-demo.onrender.com`（名前が使われていれば Render が後ろに文字を足すので、作った後に本当の URL で直す）
    - `SPA_ORIGIN`・SPA の `VITE_AUTH_ISSUER`：それぞれ相手の URL（`https://auth-server-demo-spa.onrender.com` と、上の `APP_ISSUER`）
-   - `DB_URL`：`jdbc:postgresql://<pooler のホスト>:5432/postgres?sslmode=require`、`DB_USERNAME`：`postgres.<ref>`、`DB_PASSWORD`
+   - `DB_URL`：`jdbc:postgresql://<pooler のホスト>:5432/postgres?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory`（`verify-full` でないと起動しない＝§4）、`DB_USERNAME`：`postgres.<ref>`、`DB_PASSWORD`
    - `JWT_SIGNING_KEY`：2. の PEM。Blueprint の入力欄は1行なので、2. の1行の形で貼るか、空のまま作って、後で認可サーバの Environment の画面で入れる（その画面なら改行ごと貼れる）。空のままだと認可サーバは起動で止まる（SPA は作られる）
 4. 作られた2つの URL が 3. で入れた値と違えば、環境変数を直して両方を作り直す（Environment で保存するときに「Save, rebuild, and deploy」。SPA は build のときに値を埋め込むので、作り直さないと変わらない）。**パスキーを登録する前に** URL を確定させる（issuer のホストがパスキーの RP ID になる）
 5. §6 の確かめをする
@@ -54,6 +57,7 @@ v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し
 - **DB の Data API**：Supabase は `public` スキーマの表を Data API（PostgREST）で外に出す。表に RLS が無く Data API が開いていると、公開された anon キーで利用者のパスワードのハッシュ・認可・トークンを読み書きできてしまう（2026-12-28 に起こし直したときに Supabase の診断で見つかった）。壁を2枚にした：
   1. Data API を切る（§3 の 1.。アプリは Data API を使わず、JDBC で直接つなぐ）
   2. 起動のたびに `schema-postgresql.sql` が全部の表の RLS を有効にする。ポリシーは作らないので、anon・authenticated の役割からは1行も見えない。表の持ち主（アプリがつなぐ役割）は RLS を通らない。手元の PostgreSQL 17 で、空の DB からの起動・2回目の起動の両方で通り、読む権限を渡した持ち主でない役割から0行しか見えないことを確かめた（2026-12-28）。表の持ち主がアプリのつなぐ役割と違うと、起動で止まる
+- **DB への通信**（v0.3）：DB への通信はインターネットを通る。`sslmode=require` は暗号にするが相手を確かめないので、途中に入った相手に DB のパスワードと利用者のデータを渡しうる。`verify-full` で、相手の証明書が信頼する CA のものか、ホスト名が合うかまで確かめる。CA は Java の信頼する CA の一覧に Supabase のルート CA を足したもの（`DefaultJavaSSLFactory` がそれを使う）。Supabase が公開の CA に替えても、その CA で通る。`verify-full` でない URL では起動しない（`DatabaseTls`）。手元で、TLS を有効にした PostgreSQL 17 と自前の CA で確かめた（2026-12-29）：信頼する CA・ホスト名が合う → 起動する／信頼しない CA → 証明書の確かめで止まる／ホスト名が違う → ホスト名の確かめで止まる／`sslmode=require` → DB につなぐ前に止まる
 - **管理用ポート**（8081・`/actuator/prometheus`・`/actuator/health`）：Render は1つのポート（`PORT`）にしか外からの要求を通さないので、外には出ない。Prometheus での収集は、まだしていない（§7）
 - **秘密**：`sync: false` の値は Render の画面にだけ入る（このリポジトリにも Blueprint にも残らない）
 - **プロキシのヘッダー**：`native` は、Tomcat が内部のアドレス（10.x・172.16〜31.x・192.168.x 等）から来た要求のヘッダーだけを信じる。Render は外からの要求を自分のプロキシ経由でしか通さない。プロキシのアドレスが内部の範囲でなければヘッダーは使われず、リダイレクト先が http のままになる（§6 で確かめる）
@@ -79,8 +83,8 @@ v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し
 - 再起動・作り直しで、ログインのセッションは消える（保存していない）。署名鍵を替えると、発行済みのトークンは検証できなくなる（替えるときは、前の鍵の公開鍵を `JWT_PREVIOUS_PUBLIC_KEYS` に並べる＝`docs/SLO.md` §7）
 - 登録の画面（次の PR）
 - Prometheus での収集と SLO の見直し（`docs/SLO.md` §6・§7.1）。デプロイして実績がたまってから
-- `Dockerfile` を CI では作っていない。壊れていれば Render の作り直しが失敗し、前の版が動き続ける
-- DB の接続は `sslmode=require`（通信は暗号にするが、相手の証明書は確かめない）。DB への通信はインターネットを通るので、誰でも登録できるようにする前（次の PR）に、Supabase の CA 証明書で確かめる `verify-full` にする
+- `Dockerfile` を CI では作っていない。壊れていれば Render の作り直しが失敗し、前の版が動き続ける（はず。確かめていない＝§9）
+- Supabase の pooler が `Supabase Root 2021 CA` で署名した証明書を出すか、そのホスト名で `verify-full` が通るかは、作業用の環境からは確かめられない（ポート 5432 に届かない）。PC からは §9 の 0. で確かめられ、置いた後の起動でも分かる。CA の期限が 180 日を切ると規約 `db/ca-in-image` が当たるので、そのときに Supabase の新しい CA を確かめて差し替える
 - メモリの上限の和（ヒープ 60%・Metaspace・コードキャッシュ・スレッドのスタック）は 512 MB を超えうる。測ったのは軽い負荷だけ。Render のメモリの表示と再起動の記録を見て、足りなければ Tomcat のスレッド（`SERVER_TOMCAT_THREADS_MAX`）・DB の接続の数（`SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE`）・`MaxRAMPercentage` を下げる
 - DB はムンバイ、認可サーバはシンガポール。1回のログインで DB を何度も呼ぶので、そのぶん遅い
 
@@ -98,3 +102,24 @@ v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し
 - §6 の確かめ（2026-12-29）：anon キーで Data API（`/rest/v1/<表>`）を呼んでも、どの表も中身が返らない（503。1枚目の壁）／`issuer` が `APP_ISSUER` と同じ／`/` のリダイレクト先が `https://…/login`（Render のプロキシのヘッダーを `native` で信じている）／SPA の origin に CORS を許す／SPA に認可サーバの URL が埋め込まれている／`/callback` が 200／管理用ポートは外から届かない／`/actuator/prometheus` は外からはログインの画面に回される／Supabase の8つの表すべてで `rowsecurity = true`／スマホのブラウザで SPA からログインの画面まで開けた
 - 前の版の表が残っていた（`users` に内部 ID の列が無い4つの表）。起動のときに足りない表と列を作り、内部 ID を入れた（`InternalUserIdMigration`。表は空だった）
 - Supabase の画面：スマホの幅では「Connect」の文字が出ず、プロジェクト名の右のプラグの絵のボタンになる。「Shared pooler」のポート 5432 が Session pooler（IPv4）
+
+## 9. DB の接続を `verify-full` にする（v0.3・2026-12-29）
+
+すでに置いてある認可サーバの `DB_URL` を変える手順。この版から `verify-full` でない URL では起動しないので、**マージの直前に** `DB_URL` を変えておく（作り直しを1回で済ませる）。
+
+前の版の像には Supabase の CA が無い。無料枠は15分使わないと止まり、次のアクセスで起き直すので、保存した後に前の版が起き直すと、新しい `DB_URL` では起動できないことがある（Render が「Save only」の値を起き直しで使うかは、確かめていない。書き手の理解）。だから 1. と 2. の間を空けない。
+
+0. （できれば・PC で）マージの前に、pooler の証明書がこの CA のものでホスト名も合うかを確かめる（OpenSSL 1.1.1 以降。Mac は Homebrew の `openssl`）：`openssl s_client -starttls postgres -connect <pooler のホスト>:5432 -CAfile src/main/docker/supabase-root-2021.crt -verify_hostname <pooler のホスト> -verify_return_error </dev/null`。`Verify return code: 0 (ok)` なら通る
+1. Render の `auth-server-demo` → Environment → `DB_URL` の `?sslmode=require` を `?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory` に替え、**「Save only」**で保存する（今の版は、作り直すまで前の値で動き続ける）
+2. この版をマージする。Render が作り直し、新しい `DB_URL` で起動する
+3. Live になれば、pooler の証明書を確かめてつながっている。止まれば、ログの `Caused by` を見る：
+   - `PKIX path building failed`：pooler の証明書が、信頼する CA のものでない。Supabase の画面の「Download certificate」で今の CA を取り、`src/main/docker/` に足す
+   - `verifyPeerName` で止まる：証明書のホスト名が、`DB_URL` のホストと合わない。Supabase の「Connect」の画面に出るホストか確かめる
+   - `DB_URL: sslmode must be verify-full`：1. が保存されていない
+   - `DB_URL: sslfactory must be …`・`DB_URL: sslhostnameverifier must not be set`：`DB_URL`（か Hikari の設定）に、証明書かホスト名の確かめを飛ばしうる設定がある。外す
+   - `DB_URL: the TLS settings of … cannot be checked`：Hikari でない DataSource に替わっている。既定の Hikari に戻す
+
+止まったときの戻し方：`DB_URL` を `?sslmode=require` に戻して「Save only」にする（前の版が起き直しても動く。今の版は `require` では起動しないので、作り直しはしない）。CA か URL を直してから、もう一度 1. から行う。作り直しが失敗しても前に Live だった版が動き続ける、というのも書き手の理解で、確かめていない。
+
+2026-12-29 の切り替えでは、1. を PR を作る前に済ませた（この節を書く前）。
+

@@ -199,6 +199,86 @@
       "tests": "SigningKeysTest",
       "why": "種類違いの鍵のメッセージに PEM の本体を足しても気づけないと、起動のログ（Render の画面）に鍵が残る",
       "from": "クラウドに置いて分かったことの PR の reviewer 2周目の指摘＝docs/harness.md §7.24"
+    },
+    {
+      "id": "db-tls-requires-verify-full",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "if (!\"verify-full\".equals(mode)) {",
+      "replace": "if (mode == null) {",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "sslmode=require（相手の証明書を確かめない）でも起動が通ると、途中に入った相手に DB のパスワードと利用者のデータを渡しうる",
+      "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-check-runs-on-datasource",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "String problem = problem(dataSource, environment.getProperty(\"spring.datasource.url\"));",
+      "replace": "String problem = null;",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "起動の確かめが DataSource に効かないと、確かめの関数のテストが通っていても verify-full でない URL で起動する",
+      "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-rejects-nonvalidating-factory",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "factory != null && !ALLOWED_FACTORIES.contains(factory)",
+      "replace": "factory != null && factory.endsWith(\"NonValidatingFactory\")",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "決めた作り方（LibPQFactory・DefaultJavaSSLFactory）以外を通すと、名前の違う「確かめない」作り方で証明書の確かめを飛ばせる",
+      "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-ca-in-runtime-image",
+      "file": "Dockerfile",
+      "find": "RUN keytool -importcert -noprompt -cacerts -storepass changeit -alias supabase-root-2021 -file /tmp/db-ca.crt && rm /tmp/db-ca.crt\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "DocsSyncRulesTest",
+      "why": "Dockerfile は CI で作らないので、CA を足す行を消しても CI は通り、置いた後の起動で初めて止まる",
+      "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-check-is-registered",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "    @Bean\n    static BeanPostProcessor databaseTlsCheck",
+      "replace": "    static BeanPostProcessor databaseTlsCheck",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "確かめの Bean が登録されないと、関数のテストが通っていても起動では何も確かめない（Spring の設定のコードは壊しても落ちにくい＝§7.22）",
+      "from": "DB の接続を verify-full にする PR の reviewer の指摘＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-reads-the-real-datasource",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "return problem(hikari.getJdbcUrl(), hikari.getDataSourceProperties());",
+      "replace": "return problem(configuredUrl);",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "環境の spring.datasource.url だけを見ると、hikari.jdbc-url・data-source-properties で確かめを抜けられる",
+      "from": "DB の接続を verify-full にする PR の reviewer の指摘＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-ca-must-be-a-ca",
+      "file": "src/test/java/com/example/authserver/rules/DocsSyncRulesTest.java",
+      "find": "if (cert.getBasicConstraints() < 0) {",
+      "replace": "if (cert.getBasicConstraints() < -1) {",
+      "runner": "maven",
+      "tests": "DocsSyncRulesTest",
+      "why": "CA でない証明書（末端の証明書）を CA のファイルに置いても規約が当たらないと、DB の証明書の確かめが置いた後で初めて止まる",
+      "from": "DB の接続を verify-full にする PR の reviewer 2周目の指摘＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-rejects-hostname-verifier",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "if (props.getProperty(\"sslhostnameverifier\") != null) {",
+      "replace": "if (false) {",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "sslhostnameverifier を通すと、verify-full でもホスト名の確かめを飛ばせる",
+      "from": "DB の接続を verify-full にする PR の reviewer 2周目の指摘＝docs/harness.md §7.25"
     }
   ]
 }

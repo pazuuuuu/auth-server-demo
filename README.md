@@ -39,7 +39,7 @@ This project demonstrates a production-ready OIDC provider implementation with a
 2. **Set the environment variables** (see `.env.example`)
    | Variable | Required | Notes |
    |---|---|---|
-   | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | yes | PostgreSQL (Supabase) |
+   | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | yes | PostgreSQL (Supabase). A non-local `DB_URL` must use `sslmode=verify-full` (`docs/deploy.md` §4) |
    | `OIDC_CLIENT_SECRET` | yes | secret of the demo client `oidc-client`; at least 32 random characters (the app refuses to start otherwise) |
    | `JWT_SIGNING_KEY` | yes (outside `dev`) | RSA private key (PKCS#8 PEM, 2048 bits or more) that signs ID and access tokens, e.g. `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`. The app refuses to start without it; the `dev` profile falls back to a per-process key |
    | `JWT_PREVIOUS_PUBLIC_KEYS` | during key rotation | public key(s) (PEM) of the previous signing key, published in the JWKS so tokens it signed stay verifiable |
