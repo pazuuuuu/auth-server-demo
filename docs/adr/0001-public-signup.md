@@ -2,7 +2,7 @@
 
 ## 状態
 
-採用（2026-12-28 利用者。画面は PR #36 で入れた。約30日で自動で消す処理は次の PR）
+採用（2026-12-28 利用者。画面は PR #36 で入れた。約30日で自動で消す処理は次の PR）（→ PR #40 で入れた）
 
 ## 背景
 
@@ -19,7 +19,7 @@
 - 守り（値は決めたときの既定。今の値は `docs/deploy.md` §10）：
   - 送り元ごとに、1時間に10回まで（成功も失敗も数える。パスワードの計算より前に数える）
   - 登録の画面から作った利用者は全体で100人まで
-  - 約30日で自動で消す（次の PR）
+  - 約30日で自動で消す（次の PR）（→ PR #40 で入れた）
 - データの形：`users.signed_up_at`（`timestamp with time zone`・NULL を許す）を足す。全体の上限で数えるのも、自動で消すのも、この列がある利用者だけ
 - `SIGNUP_ENABLED=false` で画面ごと閉じられる
 
@@ -55,10 +55,11 @@
 - テスト：`SignupTest`・`SignupCapTest`・`SignupDisabledTest`・`SignupRaceTest`・`SignupBehindProxyTest`・`SignupRateLimiterTest`・`PasswordValidationServiceTest`・実ブラウザでの通し（`e2e/tests/test-spa.spec.js`）
 - 変異のカナリア8件（`docs/harness.md` §7.26）
 - 本物の PostgreSQL 17 で、前の形の `users` の表から起動して確かめた
+- 約30日で自動で消す処理（「次の PR」とした分）：PR #40 で、決めたとおりに入れた（`docs/deploy.md` §12）。テストは `SignupExpiryTest`・`SignupExpiryFlowTest`・`SignupExpiryScheduleTest`、変異のカナリア11件と規約 `db/user-rows-expire`（`docs/harness.md` §7.30）。消す SQL は手元の PostgreSQL 16 でも流した
 - 置いた後：2026-12-29 に、利用者がスマホから登録の画面で利用者を作れた。登録の画面で失敗を重ねると「Too many attempts」になった（`docs/deploy.md` §10.2）
 
 ## 関連
 
-- `docs/deploy.md` §1・§10・§10.1
-- `docs/harness.md` §7.26
-- PR #36
+- `docs/deploy.md` §1・§10・§10.1・§12
+- `docs/harness.md` §7.26・§7.30
+- PR #36・PR #40
