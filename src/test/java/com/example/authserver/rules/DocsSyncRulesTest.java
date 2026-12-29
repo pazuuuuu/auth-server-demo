@@ -34,10 +34,14 @@ class DocsSyncRulesTest {
     static final String RLS = "db/rls-all-tables";
     static final String DB_CA = "db/ca-in-image";
     static final String USER_ROWS = "db/user-rows-expire";
+    static final String VIEWPOINTS = "docs/reviewer-viewpoints";
     static final String ADR = "docs/adr-sync";
 
     private static final Path CI = Paths.get(".github/workflows/ci.yml");
     private static final Path HARNESS = Paths.get("docs/harness.md");
+    private static final Path REVIEWER = Paths.get(".claude/agents/harness-reviewer.md");
+    /** 表の行の頭の観点ID（`| `review/xxx` |`）。 */
+    private static final Pattern VIEWPOINT_ROW = Pattern.compile("(?m)^\\| `(review/[^`\\s]+)` \\|");
     private static final Path CLAUDE = Paths.get("CLAUDE.md");
     private static final Path DOCS = Paths.get("docs");
     private static final Path RENDER_YAML = Paths.get("render.yaml");
@@ -448,6 +452,63 @@ class DocsSyncRulesTest {
 
     private static String read(Path p) throws IOException {
         return new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void reviewerの観点と観点の表がそろう() throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest");
+        checkViewpoints(REVIEWER, read(REVIEWER), HARNESS, read(HARNESS), v);
+        v.assertNone();
+    }
+
+    /**
+     * reviewer の定義（`.claude/agents/harness-reviewer.md` の「## 観点」の表）と、`docs/harness.md` の §3.2 の表に、同じ観点ID が1つずつ並ぶ。
+     * 観点を足しても §3.2 に書き忘れると、全体像が黙って古くなる（PR #39 の指摘 Y6 で5件抜けていた）。だから字面で見る。
+     * （限界）「見ること」の文言は見ない（reviewer は詳しく、§3.2 は要約）。
+     */
+    static void checkViewpoints(Path reviewer, String reviewerText, Path harness, String harnessText, Violations v) {
+        Map<String, Integer> inReviewer = viewpoints(reviewer, reviewerText, "(?m)^## 観点", "(?m)^## ", v);
+        Map<String, Integer> inHarness = viewpoints(harness, harnessText, "(?m)^### 3\\.2 ", "(?m)^#{2,3} ", v);
+        String basis = "docs/harness.md §3.2・§7.31";
+        if (inReviewer == null || inHarness == null) {
+            return;
+        }
+        inReviewer.forEach((id, line) -> {
+            if (!inHarness.containsKey(id)) {
+                v.add(reviewer, line, null, VIEWPOINTS, "観点 `" + id + "` が " + harness + " の §3.2 の表に無い", "§3.2 の表に `| `" + id + "` | 見ること | 今の気になる点 |` を足す", basis);
+            }
+        });
+        inHarness.forEach((id, line) -> {
+            if (!inReviewer.containsKey(id)) {
+                v.add(harness, line, null, VIEWPOINTS, "観点 `" + id + "` が " + reviewer + " の観点の表に無い", "reviewer の観点の表に足すか、§3.2 から消す（やめた観点なら、見ることに「やめた」と書いて reviewer からも消す）", basis);
+            }
+        });
+    }
+
+    /** 見出し start から次の見出し end までの表の観点ID と行番号。見出しが無い・表が空なら違反にして null。同じ ID が2度あっても違反。 */
+    private static Map<String, Integer> viewpoints(Path file, String text, String start, String end, Violations v) {
+        Matcher h = Pattern.compile(start).matcher(text);
+        if (!h.find()) {
+            v.add(file, 1, null, VIEWPOINTS, "観点の表の見出しが無い（`" + start + "`）", "見出しを戻す", "docs/harness.md §7.31");
+            return null;
+        }
+        int from = text.indexOf('\n', h.start());
+        Matcher e = Pattern.compile(end).matcher(text);
+        int to = from < 0 ? text.length() : (e.find(from + 1) ? e.start() : text.length());
+        Map<String, Integer> ids = new LinkedHashMap<>();
+        Matcher m = VIEWPOINT_ROW.matcher(text);
+        m.region(Math.max(from, 0), to);
+        while (m.find()) {
+            int line = lineOf(text, m.start());
+            if (ids.putIfAbsent(m.group(1), line) != null) {
+                v.add(file, line, null, VIEWPOINTS, "観点 `" + m.group(1) + "` が同じ表に2度ある（" + ids.get(m.group(1)) + "行目）", "1行にまとめる", "docs/harness.md §7.31");
+            }
+        }
+        if (ids.isEmpty()) {
+            v.add(file, lineOf(text, h.start()), null, VIEWPOINTS, "観点の表に行が無い", "表を戻す", "docs/harness.md §7.31");
+            return null;
+        }
+        return ids;
     }
 
     @Test
@@ -910,6 +971,40 @@ class DocsSyncRulesTest {
         checkAdr(Paths.get("docs/adr/README.md"), readme, adrs, Set.of("SignupTest"), ADR_DOCS, "SIGNUP_ENABLED=true\n",
                 p -> Set.of("e2e/tests/a.spec.js", "docs/deploy.md").contains(p), v);
         return v.ruleIds();
+    }
+
+    private static final String REVIEWER_SAMPLE = "# r\n\n## 観点\n\n| 観点ID | 見ること |\n|---|---|\n| `review/a` | x |\n| `review/b` | y |\n\n"
+            + "`[review/other]` は表の外\n\n## 報告の形式\n\n| `review/c` | 表の外の節 |\n";
+    private static final String HARNESS_SAMPLE = "## 3. 規約\n\n### 3.2 推論系\n\n| 観点ID | 見ること | 今 |\n|---|---|---|\n| `review/b` | y | — |\n| `review/a` | x | — |\n\n"
+            + "## 4. 判断表\n\n| `review/d` | 表の外の節 |\n";
+
+    private static List<String> viewpointHits(String reviewer, String harness) {
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkViewpoints(REVIEWER, reviewer, HARNESS, harness, v);
+        return v.ruleIds();
+    }
+
+    @Test
+    void reviewerの観点と表がそろっていれば当たらない() {
+        // 並びの順は問わない。表の外の節に書いた ID は数えない
+        assertThat(viewpointHits(REVIEWER_SAMPLE, HARNESS_SAMPLE)).isEmpty();
+    }
+
+    @Test
+    void reviewerの観点と表がずれれば当たる() {
+        // reviewer にだけある（§3.2 に書き忘れ）
+        assertThat(viewpointHits(REVIEWER_SAMPLE.replace("| `review/b` | y |\n", "| `review/b` | y |\n| `review/e` | z |\n"), HARNESS_SAMPLE))
+                .containsExactly(VIEWPOINTS);
+        // §3.2 にだけある
+        assertThat(viewpointHits(REVIEWER_SAMPLE, HARNESS_SAMPLE.replace("| `review/a` | x | — |\n", "| `review/a` | x | — |\n| `review/e` | z | — |\n")))
+                .containsExactly(VIEWPOINTS);
+        // 形の崩れた ID（大文字・_ を含む）も1つの観点として数える（数えないと、書き違えが見逃される）
+        assertThat(viewpointHits(REVIEWER_SAMPLE.replace("| `review/b` | y |\n", "| `review/B_x` | y |\n"), HARNESS_SAMPLE)).containsExactly(VIEWPOINTS, VIEWPOINTS);
+        // 同じ表に2度
+        assertThat(viewpointHits(REVIEWER_SAMPLE.replace("| `review/b` | y |\n", "| `review/b` | y |\n| `review/a` | x2 |\n"), HARNESS_SAMPLE))
+                .containsExactly(VIEWPOINTS);
+        // 見出しが無い
+        assertThat(viewpointHits(REVIEWER_SAMPLE, HARNESS_SAMPLE.replace("### 3.2 推論系", "### 3.9 推論系"))).containsExactly(VIEWPOINTS);
     }
 
     @Test

@@ -44,6 +44,8 @@ model: opus
 
 どれにも当たらなければ `[review/other]`（＝観点に足す候補。何の観点かを1行で添える）。
 
+この表に観点を足す・消すときは、`docs/harness.md` §3.2 の表も同じにする（規約 `docs/reviewer-viewpoints` が見る）。
+
 ## 報告の形式
 
 ```
