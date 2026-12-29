@@ -199,6 +199,46 @@
       "tests": "SigningKeysTest",
       "why": "種類違いの鍵のメッセージに PEM の本体を足しても気づけないと、起動のログ（Render の画面）に鍵が残る",
       "from": "クラウドに置いて分かったことの PR の reviewer 2周目の指摘＝docs/harness.md §7.24"
+    },
+    {
+      "id": "db-tls-requires-verify-full",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "if (!\"verify-full\".equals(mode)) {",
+      "replace": "if (mode == null) {",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "sslmode=require（相手の証明書を確かめない）でも起動が通ると、途中に入った相手に DB のパスワードと利用者のデータを渡しうる",
+      "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-check-runs-on-datasource",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "if (bean instanceof DataSource) {",
+      "replace": "if (bean instanceof String) {",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "起動の確かめが DataSource に効かないと、確かめの関数のテストが通っていても verify-full でない URL で起動する",
+      "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-rejects-nonvalidating-factory",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "factory.endsWith(\"NonValidatingFactory\")",
+      "replace": "factory.endsWith(\"NoSuchFactory\")",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "sslmode=verify-full でも NonValidatingFactory を指定すると証明書を確かめない",
+      "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-ca-in-runtime-image",
+      "file": "Dockerfile",
+      "find": "RUN keytool -importcert -noprompt -cacerts -storepass changeit -alias supabase-root-2021 -file /tmp/db-ca.crt && rm /tmp/db-ca.crt\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "DocsSyncRulesTest",
+      "why": "Dockerfile は CI で作らないので、CA を足す行を消しても CI は通り、置いた後の起動で初めて止まる",
+      "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
     }
   ]
 }
