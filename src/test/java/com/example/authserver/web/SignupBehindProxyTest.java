@@ -59,6 +59,8 @@ class SignupBehindProxyTest {
             assertThat(post(token, "203.0.113." + i + ", 198.51.100.77", "mismatch")).as("失敗 " + (i + 1)).isEqualTo(400);
         }
         assertThat(post(token, "203.0.113.99, 198.51.100.77", PASSWORD)).as("左を変えても同じ送り元").isEqualTo(429);
+        assertThat(post(token, "203.0.113.98, 198.51.100.77, 10.0.0.5", PASSWORD))
+                .as("右端の内部のプロキシは飛ばし、その左の本物で数える").isEqualTo(429);
         assertThat(post(token, "198.51.100.78", PASSWORD)).as("右端が違えば別の送り元").isEqualTo(302);
     }
 }

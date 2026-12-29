@@ -77,12 +77,17 @@ test("SPA：ログインの画面から登録し、その利用者でログイ�
   });
 
   await test.step("形の違う利用者名は、ブラウザが送る前に止める（pattern が本物のブラウザで効く）", async () => {
+    let posts = 0;
+    const count = (r) => r.method() === "POST" && r.url() === `${ISSUER}/signup` && posts++;
+    page.on("request", count);
     await page.fill("#username", "Bad Name");
     await page.fill("#password", password);
     await page.fill("#confirmPassword", password);
     await page.click("button[type=submit]");
     await expect(page).toHaveURL(`${ISSUER}/signup`);
     expect(await page.locator("#username").evaluate((el) => el.validity.patternMismatch)).toBe(true);
+    expect(posts).toBe(0);  // サーバへは送っていない
+    page.off("request", count);
   });
 
   await test.step("登録するとログインの画面に戻り、知らせが出る", async () => {

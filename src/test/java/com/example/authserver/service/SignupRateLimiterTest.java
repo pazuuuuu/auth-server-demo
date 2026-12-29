@@ -6,6 +6,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -69,6 +72,24 @@ class SignupRateLimiterTest {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void 断ったことのログは送り元ごと窓ごとに一回だけ出す(CapturedOutput output) {
+        MutableClock clock = new MutableClock();
+        SignupRateLimiter limiter = new SignupRateLimiter(1, 1, clock);
+        limiter.tryAcquire("a");
+        for (int i = 0; i < 3; i++) {
+            limiter.tryAcquire("a");
+            limiter.tryAcquire("b"); // あふれ
+        }
+        assertThat(output.getOut().split("too many attempts from one client", -1)).as("1回だけ").hasSize(2);
+        assertThat(output.getOut().split("refusing new clients", -1)).as("あふれも1回だけ").hasSize(2);
+        clock.now = T0.plus(Duration.ofHours(1));
+        limiter.tryAcquire("a");
+        limiter.tryAcquire("a");
+        assertThat(output.getOut().split("too many attempts from one client", -1)).as("次の窓でまた1回").hasSize(3);
+    }
+
+    @Test
     void 回数は一回以上でなければ起動しない() {
         assertThatThrownBy(() -> new SignupRateLimiter(0, 10, new MutableClock()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("app.signup.attempts-per-hour");
@@ -84,7 +105,8 @@ class SignupRateLimiterTest {
         assertThat(SignupRateLimiter.clientKey("2001:db8:1:3::1")).as("別の /64").isNotEqualTo("20010db800010002::/64");
         assertThat(SignupRateLimiter.clientKey(null)).isEqualTo("unknown");
         assertThat(SignupRateLimiter.clientKey("not an address")).as("名前を引きに行かない").isEqualTo("not an address");
-        assertThat(SignupRateLimiter.clientKey("g::1")).as("英字で始まる＝名前の形。引きに行かずそのまま").isEqualTo("g::1");
+        assertThat(SignupRateLimiter.clientKey("g::1")).as("英字で始まる＝数値のアドレスの形でない。そのまま返す").isEqualTo("g::1");
+        assertThat(SignupRateLimiter.clientKey(".:1")).as(". で始まる").isEqualTo(".:1");
         assertThat(SignupRateLimiter.clientKey("fe80::1%1")).as("スコープ付き（番号）").endsWith("::/64");
     }
 }

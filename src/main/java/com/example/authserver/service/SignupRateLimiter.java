@@ -96,8 +96,9 @@ public class SignupRateLimiter {
         }
         String literal = remoteAddr.startsWith("[") && remoteAddr.endsWith("]")
                 ? remoteAddr.substring(1, remoteAddr.length() - 1) : remoteAddr;
-        // 数値のアドレスの形だけ（英字で始まると InetAddress が名前を引きに行く）。% の後ろはスコープ（eth0 など）
-        if (!literal.matches("[0-9A-Fa-f:.]+(%[0-9A-Za-z]+)?")) {
+        // 数値のアドレスの形だけ（16進数か : で始まらないと InetAddress が名前を引きに行く）。% の後ろはスコープ。
+        // ポート付き（203.0.113.5:54321 など）は正規化しない（Tomcat の getRemoteAddr はポートを付けない＝docs/deploy.md §10.1）
+        if (!literal.matches("[0-9A-Fa-f:][0-9A-Fa-f:.]*(%[0-9A-Za-z]+)?")) {
             return remoteAddr;
         }
         try {

@@ -1,6 +1,8 @@
 package com.example.authserver.service;
 
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -41,6 +43,7 @@ public class SignupService {
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final long maxUsers;
+    private Instant lastCapWarning;
 
     public SignupService(SignupRateLimiter rateLimiter, PasswordValidationService passwordValidation,
             PasswordEncoder passwordEncoder, UserRepository users, JdbcTemplate jdbc, ObjectProvider<Clock> clock,
@@ -64,7 +67,12 @@ public class SignupService {
             return new Result(Outcome.RATE_LIMITED, "Too many attempts. Please try again later.");
         }
         if (users.countBySignedUpAtIsNotNull() >= maxUsers) {
-            log.warn("sign-up: the cap of {} users is reached", maxUsers);
+            // 断るたびには出さない（1時間に1回。送り元が多いとログを増やせてしまう）
+            Instant now = clock.instant();
+            if (lastCapWarning == null || !now.isBefore(lastCapWarning.plus(Duration.ofHours(1)))) {
+                lastCapWarning = now;
+                log.warn("sign-up: the cap of {} users is reached", maxUsers);
+            }
             return new Result(Outcome.CLOSED, "Sign-up is closed for now. Please try again later.");
         }
         if (username == null || !USERNAME.matcher(username).matches()) {
