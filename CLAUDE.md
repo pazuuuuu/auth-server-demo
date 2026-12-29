@@ -14,7 +14,7 @@ Spring Authorization Server で作る **OIDC プロバイダの実装例**（認
 - `docs/harness.md` — ハーネス（ガイドとセンサー）の設計・規約の洗い出し・判断表
 - `docs/rfc-conformance.md` — RFC・OpenID Connect・WebAuthn の要件と、それを確かめるテスト・規約の対応表
 - `docs/test-rp.md` — 手元のテスト用 RP（`test-rp/`・`test-spa/`）の判断・動かし方・確かめたこと（v0.5＝サーバー側でトークンを持つ RP と、ブラウザだけで動く SPA。SPA は oidc-client-ts・トークンはメモリだけ。2026-12-12 利用者判断。v0.3 で実ブラウザでの通し `e2e/` を CI に入れた・v0.4 でパスキーの通しも＝2026-12-26 利用者判断・v0.5 で SPA をクラウドにも置けるようにした＝`docs/deploy.md`）
-- `docs/deploy.md` — クラウドに置く手順と判断（v0.1＝Render の無料枠に認可サーバ（Docker）と SPA（静的サイト）、DB は Supabase。秘密と URL は Render の画面で入れる。表の RLS は `schema-postgresql.sql` で有効にする。2026-12-28 利用者判断）
+- `docs/deploy.md` — クラウドに置く手順と判断（v0.2＝実際に置いて分かったこと（URL の後ろに文字が付く・DB のパスワード違い・鍵の写し方）と手順の直し・鍵の形が崩れたときのメッセージ。v0.1＝Render の無料枠に認可サーバ（Docker）と SPA（静的サイト）、DB は Supabase。秘密と URL は Render の画面で入れる。表の RLS は `schema-postgresql.sql` で有効にする。2026-12-28 利用者判断）
 - `docs/SLO.md` — SLI・SLO・エラーバジェットの運用ルール（v0.3＝計測とアラートを実装・値は仮）。判断：2026-10-17 案A（docs から）→ §7 署名鍵は環境変数の PEM・パスキーは 6.4 のまま自作 → §6 管理用エンドポイントは別ポート・SLO の定義は Sloth で生成。SLO の値を変えるときは `monitoring/sloth/authserver.yml` を直して `monitoring/generate.sh`
 
 ## 技術スタック

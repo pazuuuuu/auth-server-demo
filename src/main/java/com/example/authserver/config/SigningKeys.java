@@ -60,7 +60,7 @@ public final class SigningKeys {
             }
             current = generate();
         } else {
-            List<byte[]> blocks = pemBlocks(signingKeyPem, "PRIVATE KEY");
+            List<byte[]> blocks = pemBlocks(signingKeyPem, "PRIVATE KEY", "JWT_SIGNING_KEY");
             if (blocks.size() != 1) {
                 throw new IllegalStateException("JWT_SIGNING_KEY must contain exactly one PKCS#8 private key (BEGIN PRIVATE KEY)");
             }
@@ -68,7 +68,7 @@ public final class SigningKeys {
         }
         List<RSAKey> previous = new ArrayList<>();
         if (previousPublicPems != null && !previousPublicPems.isBlank()) {
-            for (byte[] der : pemBlocks(previousPublicPems, "PUBLIC KEY")) {
+            for (byte[] der : pemBlocks(previousPublicPems, "PUBLIC KEY", "JWT_PREVIOUS_PUBLIC_KEYS")) {
                 RSAKey key = fromPublicKey(der);
                 if (!key.getKeyID().equals(current.getKeyID())) {
                     previous.add(key);
@@ -140,6 +140,14 @@ public final class SigningKeys {
 
     /** 環境変数に1行で入れられるよう、文字どおりの {@code \n} も改行として読む。 */
     static List<byte[]> pemBlocks(String text, String type) {
+        return pemBlocks(text, type, "PEM");
+    }
+
+    /**
+     * {@code name} は、見つからないときのメッセージに出す設定の名前（環境変数の名前）。
+     * 見つからないときは、何が違うか（BEGIN・END の行が無い・ASCII でない文字・base64 でない文字）を添える。値そのものは出さない。
+     */
+    static List<byte[]> pemBlocks(String text, String type, String name) {
         String normalized = text.replace("\\n", "\n");
         Matcher m = PEM.matcher(normalized);
         List<byte[]> blocks = new ArrayList<>();
@@ -150,8 +158,36 @@ public final class SigningKeys {
             blocks.add(Base64.getMimeDecoder().decode(m.group(2)));
         }
         if (blocks.isEmpty()) {
-            throw new IllegalStateException("no PEM block of type " + type + " found");
+            throw new IllegalStateException(name + ": no PEM block of type " + type + " found" + pemHints(normalized, type)
+                    + ". Copy the key straight from the terminal, not through a text editor (docs/deploy.md §3)");
         }
         return blocks;
+    }
+
+    /**
+     * 形が崩れた PEM の、ありがちな崩れ方（docs/deploy.md §3・2026-12-29 に Render で起きた）。値の中身は返さない。
+     * メモのアプリが {@code -} を長いダッシュに変える／最初か最後の行が欠ける／クリップボードが別の文字で上書きされる。
+     */
+    static String pemHints(String normalized, String type) {
+        List<String> hints = new ArrayList<>();
+        String begin = "-----BEGIN " + type + "-----";
+        String end = "-----END " + type + "-----";
+        if (!normalized.contains(begin)) {
+            hints.add(normalized.contains("BEGIN") ? "the line " + begin + " is altered (it needs five ASCII hyphens on each side)"
+                    : "the first line " + begin + " is missing (the value may not be the key at all)");
+        }
+        if (!normalized.contains(end)) {
+            hints.add(normalized.contains("END") ? "the line " + end + " is altered (it needs five ASCII hyphens on each side)"
+                    : "the last line " + end + " is missing");
+        }
+        if (normalized.chars().anyMatch((c) -> c > 0x7E)) {
+            hints.add("it contains non-ASCII characters (an editor may have replaced hyphens or quotes)");
+        }
+        int from = normalized.indexOf(begin);
+        int to = normalized.indexOf(end);
+        if (from >= 0 && to > from && !normalized.substring(from + begin.length(), to).matches("[A-Za-z0-9+/=\\s]*")) {
+            hints.add("there are characters other than base64 between the BEGIN and END lines");
+        }
+        return hints.isEmpty() ? "" : ": " + String.join("; ", hints);
     }
 }

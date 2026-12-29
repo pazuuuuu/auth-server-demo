@@ -87,6 +87,31 @@ class SigningKeysTest {
         assertThatThrownBy(() -> SigningKeys.load("not a pem", "", false)).isInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void 形が崩れた鍵では何が違うかを添えて起動しない_値は出さない() throws Exception {
+        String pem = privatePem(generate(2048));
+        String body = pem.split("\n")[1];
+
+        // メモのアプリが - を長いダッシュに変えた
+        assertThatThrownBy(() -> SigningKeys.load(pem.replace("-----", "—--"), "", false))
+                .hasMessageStartingWith("JWT_SIGNING_KEY: no PEM block").hasMessageContaining("is altered")
+                .hasMessageContaining("non-ASCII").hasMessageNotContaining(body);
+        // 最初の行が欠けた
+        assertThatThrownBy(() -> SigningKeys.load(pem.substring(pem.indexOf('\n') + 1), "", false))
+                .hasMessageContaining("the first line -----BEGIN PRIVATE KEY----- is missing").hasMessageNotContaining(body);
+        // 最後の行が欠けた
+        assertThatThrownBy(() -> SigningKeys.load(pem.substring(0, pem.indexOf("-----END")), "", false))
+                .hasMessageContaining("the last line -----END PRIVATE KEY----- is missing").hasMessageNotContaining(body);
+        // クリップボードが別の文字で上書きされた（鍵ではない）
+        assertThatThrownBy(() -> SigningKeys.load("pbpaste | tail -c 30", "", false))
+                .hasMessageContaining("may not be the key at all").hasMessageContaining("is missing");
+        // BEGIN と END の間に base64 でない文字が入った
+        assertThatThrownBy(() -> SigningKeys.load(pem.replace(body, body.substring(0, 10) + "\\r" + body.substring(10)), "", false))
+                .hasMessageContaining("other than base64").hasMessageNotContaining(body);
+        // 旧鍵の公開鍵も、どの設定かを名前で示す
+        assertThatThrownBy(() -> SigningKeys.load(pem, "not a pem", false)).hasMessageStartingWith("JWT_PREVIOUS_PUBLIC_KEYS: ");
+    }
+
     private static KeyPair generate(int bits) throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(bits);
