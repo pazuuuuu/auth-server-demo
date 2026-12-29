@@ -41,7 +41,7 @@ class DocsSyncRulesTest {
     private static final Path RENDER_YAML = Paths.get("render.yaml");
 
     /** render.yaml に値を書いてよい環境変数（秘密でも、作るまで決まらない URL でもないもの）。ほかは Render の画面で入れる（docs/deploy.md）。 */
-    static final Set<String> PLAIN_VALUES = Set.of("FORWARD_HEADERS_STRATEGY", "NODE_VERSION");
+    static final Set<String> PLAIN_VALUES = Set.of("FORWARD_HEADERS_STRATEGY", "CLIENT_IP_HEADER", "NODE_VERSION");
     private static final Pattern ENV_KEY = Pattern.compile("^(\\s*)- key:\\s*(\\S+)\\s*$");
     /** `key:` を含むと読める行（読めた `- key:` の行と数を比べ、字面で読めない書き方を黙って見逃さない）。 */
     private static final Pattern ANY_KEY = Pattern.compile("^\\s*-?\\s*\\{?\\s*key\\s*:");
@@ -109,10 +109,13 @@ class DocsSyncRulesTest {
      * ほかは `sync: false`（Render の画面で入れる）か `generateValue: true`（Render が作る）。公開のリポジトリに秘密を書く口を塞ぐ。
      * あわせて、`FORWARD_HEADERS_STRATEGY` が `native` であること（無いと、パスキーでログインしても RP に戻らない＝docs/test-rp.md §6.1。
      * CloudSettingsTest は設定を自分で渡すので、この行を消しても落ちない）。
+     * `CLIENT_IP_HEADER` が `CF-Connecting-IP` であること（無いと Render の前の Cloudflare の中継のアドレスで数え、登録の回数制限がほぼ効かない＝
+     * docs/deploy.md §10.2。SignupBehindCloudflareTest も設定を自分で渡すので、この行を消しても落ちない）。
      */
     static void checkRender(Path file, String text, Violations v) {
         String[] lines = text.split("\n", -1);
         boolean nativeSeen = false;
+        boolean clientIpSeen = false;
         for (int i = 0; i < lines.length; i++) {
             Matcher m = ENV_KEY.matcher(lines[i]);
             if (!m.matches()) {
@@ -146,12 +149,27 @@ class DocsSyncRulesTest {
             if (key.equals("FORWARD_HEADERS_STRATEGY") && "native".equals(value)) {
                 nativeSeen = true;
             }
+            if (key.equals("CLIENT_IP_HEADER") && "CF-Connecting-IP".equals(value)) {
+                clientIpSeen = true;
+            }
+        }
+        if (!clientIpSeen) {
+            v.add(file, 1, null, RENDER, "認可サーバの `CLIENT_IP_HEADER` が `CF-Connecting-IP` になっていない",
+                    "`- key: CLIENT_IP_HEADER` と `value: CF-Connecting-IP` を認可サーバの envVars に書く",
+                    "docs/deploy.md §10.2／docs/harness.md §7.27");
         }
         if (!nativeSeen) {
             v.add(file, 1, null, RENDER, "認可サーバの `FORWARD_HEADERS_STRATEGY` が `native` になっていない",
                     "`- key: FORWARD_HEADERS_STRATEGY` と `value: native` を認可サーバの envVars に書く",
                     "docs/deploy.md §2・§4／docs/test-rp.md §6.1／docs/harness.md §7.23");
         }
+    }
+
+    @Test
+    void 送り元のヘッダーはCLIENT_IP_HEADERで渡せる() throws IOException {
+        // テストの properties は本番のものを読まないので、設定の行を消しても SignupBehindCloudflareTest は落ちない。字面で見る（docs/deploy.md §10.2）
+        assertThat(read(MAIN_PROPERTIES)).as("render.yaml の CLIENT_IP_HEADER を Tomcat に渡す行")
+                .containsPattern("(?m)^server\\.tomcat\\.remoteip\\.remote-ip-header=\\$\\{CLIENT_IP_HEADER:X-Forwarded-For}\\s*$");
     }
 
     @Test
@@ -374,6 +392,7 @@ class DocsSyncRulesTest {
     private static final String RENDER_SAMPLE = "    envVars:\n"
             + "      # コメント\n"
             + "      - key: FORWARD_HEADERS_STRATEGY\n        value: native\n"
+            + "      - key: CLIENT_IP_HEADER\n        value: CF-Connecting-IP\n"
             + "      - key: DB_PASSWORD\n        sync: false\n"
             + "      - key: OIDC_CLIENT_SECRET\n        generateValue: true\n"
             + "      - key: NODE_VERSION\n        value: \"22\"\n";
@@ -440,6 +459,13 @@ class DocsSyncRulesTest {
     void renderyamlでプロキシのヘッダーを信じていなければ当たる() {
         assertThat(renderHits(RENDER_SAMPLE.replace("value: native", "value: none"))).containsExactly(RENDER);
         assertThat(renderHits(RENDER_SAMPLE.replace("      - key: FORWARD_HEADERS_STRATEGY\n        value: native\n", "")))
+                .containsExactly(RENDER);
+    }
+
+    @Test
+    void renderyamlで送り元のヘッダーがCloudflareのものでなければ当たる() {
+        assertThat(renderHits(RENDER_SAMPLE.replace("value: CF-Connecting-IP", "value: X-Forwarded-For"))).containsExactly(RENDER);
+        assertThat(renderHits(RENDER_SAMPLE.replace("      - key: CLIENT_IP_HEADER\n        value: CF-Connecting-IP\n", "")))
                 .containsExactly(RENDER);
     }
 

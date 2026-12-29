@@ -379,6 +379,26 @@
       "tests": "SignupTest",
       "why": "送り元をアプリがヘッダーから読むと、利用者がヘッダーを変えるだけで回数制限を逃れられる（Y2）",
       "from": "誰でも登録できる画面の PR の reviewer の指摘＝docs/harness.md §7.26"
+    },
+    {
+      "id": "client-ip-from-cloudflare-header",
+      "file": "render.yaml",
+      "find": "      - key: CLIENT_IP_HEADER\n        value: CF-Connecting-IP\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "DocsSyncRulesTest",
+      "why": "Render の前の Cloudflare の中継のアドレスで数えると、登録の回数制限がほぼ効かない（置いた後の確かめで見つけた）",
+      "from": "docs/deploy.md §10.2・docs/harness.md §7.27"
+    },
+    {
+      "id": "client-ip-header-reaches-tomcat",
+      "file": "src/main/resources/application.properties",
+      "find": "server.tomcat.remoteip.remote-ip-header=${CLIENT_IP_HEADER:X-Forwarded-For}",
+      "replace": "# server.tomcat.remoteip.remote-ip-header=${CLIENT_IP_HEADER:X-Forwarded-For}",
+      "runner": "maven",
+      "tests": "DocsSyncRulesTest",
+      "why": "render.yaml に CLIENT_IP_HEADER があっても Tomcat に渡らなければ、Cloudflare の中継のアドレスで数える",
+      "from": "docs/deploy.md §10.2・docs/harness.md §7.27"
     }
   ]
 }
