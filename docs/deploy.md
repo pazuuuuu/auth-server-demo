@@ -1,6 +1,6 @@
 # クラウドに置く（Render・Supabase）
 
-v0.1（2026-12-28。認可サーバを Render の無料枠に Docker で、ブラウザだけで動くテスト用 RP（SPA）を静的サイトで置き、DB は Supabase。スマホのブラウザから試すため）。
+v0.2（2026-12-29。実際に置いて分かったこと＝§8・手順の直し・鍵の形が崩れたときのメッセージ。v0.1＝2026-12-28。認可サーバを Render の無料枠に Docker で、ブラウザだけで動くテスト用 RP（SPA）を静的サイトで置き、DB は Supabase。スマホのブラウザから試すため）。
 
 ## 1. 判断（2026-12-28 利用者）
 
@@ -36,14 +36,15 @@ v0.1（2026-12-28。認可サーバを Render の無料枠に Docker で、ブ�
    - Data API を使わない設定にする（§4 の守り）
    - SQL エディタで `select tablename, tableowner, rowsecurity from pg_tables where schemaname = 'public';` を流し、表がもうあれば持ち主が `postgres`（アプリがつなぐ役割）であることを見る。違うと、起動のたびに RLS を有効にする所で止まる
    - 画面上の「Connect」から **Session pooler** の接続先を見る（ホスト・ポート 5432・利用者 `postgres.<プロジェクトの ref>`）。直接の接続先（`db.<ref>.supabase.co`）は IPv6 だけで、Render からは届かない
-   - DB のパスワードが分からなければ、設定画面で作り直す
-2. **署名鍵**を手元で作る：`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-key.pem`。中身を Render に貼った後、ファイルは手元で消すか安全な所に置く
+   - DB のパスワードが分からなければ、「Connect」の画面の「Reset database password」で作り直す（Render の起動で `password authentication failed` ならこれ＝§8）
+2. **署名鍵**を手元で作る：`openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-key.pem`。`head -1 signing-key.pem` が `-----BEGIN PRIVATE KEY-----` なら正しい形。中身を Render に貼った後、ファイルは手元で消すか安全な所に置く
+   - **メモのアプリ・テキストエディタを通さない**。`-` が長いダッシュに変わる・最初か最後の行が欠けることがある（§8）。ターミナルから直接クリップボードへ写す（Mac：`awk 'NF {printf "%s\\n", $0}' signing-key.pem | pbcopy`＝改行を文字どおりの `\n` にした1行。アプリはこれも読む）。**写した後は、ほかのものをコピーせずにすぐ貼る**（チャットのコマンドなどをコピーすると上書きされる）
 3. **Render**：GitHub と連携し、New → Blueprint でこのリポジトリを選ぶ（`render.yaml` を読む）。聞かれる値：
    - `APP_ISSUER`・`APP_BASE_URL`：`https://auth-server-demo.onrender.com`（名前が使われていれば Render が後ろに文字を足すので、作った後に本当の URL で直す）
    - `SPA_ORIGIN`・SPA の `VITE_AUTH_ISSUER`：それぞれ相手の URL（`https://auth-server-demo-spa.onrender.com` と、上の `APP_ISSUER`）
    - `DB_URL`：`jdbc:postgresql://<pooler のホスト>:5432/postgres?sslmode=require`、`DB_USERNAME`：`postgres.<ref>`、`DB_PASSWORD`
-   - `JWT_SIGNING_KEY`：2. の PEM（改行ごと貼る）
-4. 作られた2つの URL が 3. で入れた値と違えば、環境変数を直して両方を作り直す（Manual Deploy）。**パスキーを登録する前に** URL を確定させる（issuer のホストがパスキーの RP ID になる）
+   - `JWT_SIGNING_KEY`：2. の PEM。Blueprint の入力欄は1行なので、2. の1行の形で貼るか、空のまま作って、後で認可サーバの Environment の画面で入れる（その画面なら改行ごと貼れる）。空のままだと認可サーバは起動で止まる（SPA は作られる）
+4. 作られた2つの URL が 3. で入れた値と違えば、環境変数を直して両方を作り直す（Environment で保存するときに「Save, rebuild, and deploy」。SPA は build のときに値を埋め込むので、作り直さないと変わらない）。**パスキーを登録する前に** URL を確定させる（issuer のホストがパスキーの RP ID になる）
 5. §6 の確かめをする
 
 `render.yaml` を変えずに main へマージすると、認可サーバは `src/main`・`pom.xml`・`Dockerfile`・`.mvn`・`mvnw`・`.dockerignore` が変わったときだけ作り直す（docs だけの変更で再起動しない）。作り直すと、ログインのセッションは消える。
@@ -82,3 +83,18 @@ v0.1（2026-12-28。認可サーバを Render の無料枠に Docker で、ブ�
 - DB の接続は `sslmode=require`（通信は暗号にするが、相手の証明書は確かめない）。DB への通信はインターネットを通るので、誰でも登録できるようにする前（次の PR）に、Supabase の CA 証明書で確かめる `verify-full` にする
 - メモリの上限の和（ヒープ 60%・Metaspace・コードキャッシュ・スレッドのスタック）は 512 MB を超えうる。測ったのは軽い負荷だけ。Render のメモリの表示と再起動の記録を見て、足りなければ Tomcat のスレッド（`SERVER_TOMCAT_THREADS_MAX`）・DB の接続の数（`SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE`）・`MaxRAMPercentage` を下げる
 - DB はムンバイ、認可サーバはシンガポール。1回のログインで DB を何度も呼ぶので、そのぶん遅い
+
+## 8. 置いてみて分かったこと（2026-12-28〜29）
+
+初めて置いたときの記録。どれも §3 の手順に反映した。
+
+| 起きたこと | 原因 | 手当て |
+|---|---|---|
+| 認可サーバの URL が `https://auth-server-demo-<4文字>.onrender.com` になった（SPA は名前どおり） | 名前が既に使われていると、Render が後ろに文字を足す | 作った後に本当の URL を見て、`APP_ISSUER`・`APP_BASE_URL`・SPA の `VITE_AUTH_ISSUER` を直す（§3 の 4.） |
+| 起動で `FATAL: password authentication failed for user "postgres"` | メモしていた DB のパスワードが古かった。利用者名が違うときは `Tenant or user not found` になるので、このメッセージならパスワード | Supabase の「Connect」の画面の「Reset database password」で作り直して入れた |
+| 起動で `no PEM block of type PRIVATE KEY found` | 鍵をメモのアプリから写した。2回目は、クリップボードに入れた後にコマンドの文字をコピーし、鍵が上書きされた | ターミナルから直接写して、すぐ貼る（§3 の 2.）。メッセージに、何が違うか（BEGIN・END の行が無い・ASCII でない文字・base64 でない文字）を添えるようにした（値は出さない。`SigningKeysTest`） |
+
+- 確かめられたこと：Render の上での `docker build`（手元では Maven Central に届かず確かめられなかった）が通った。build は約1分、起動はおよそ1分（Spring の準備に約40秒）。起動の途中の `No open ports detected, continuing to scan...` は、待ち受けを始める前の知らせで、問題ない
+- §6 の確かめ（2026-12-29）：anon キーで Data API（`/rest/v1/<表>`）を呼んでも、どの表も中身が返らない（503。1枚目の壁）／`issuer` が `APP_ISSUER` と同じ／`/` のリダイレクト先が `https://…/login`（Render のプロキシのヘッダーを `native` で信じている）／SPA の origin に CORS を許す／SPA に認可サーバの URL が埋め込まれている／`/callback` が 200／管理用ポートは外から届かない／`/actuator/prometheus` は外からはログインの画面に回される／Supabase の8つの表すべてで `rowsecurity = true`／スマホのブラウザで SPA からログインの画面まで開けた
+- 前の版の表が残っていた（`users` に内部 ID の列が無い4つの表）。起動のときに足りない表と列を作り、内部 ID を入れた（`InternalUserIdMigration`。表は空だった）
+- Supabase の画面：スマホの幅では「Connect」の文字が出ず、プロジェクト名の右のプラグの絵のボタンになる。「Shared pooler」のポート 5432 が Session pooler（IPv4）
