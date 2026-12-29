@@ -89,7 +89,8 @@ public class DatabaseTls {
         String mode = props.getProperty("sslmode");
         if (!"verify-full".equals(mode)) {
             return "DB_URL: sslmode must be verify-full (it is " + (mode == null ? "not set" : "'" + safe(mode) + "'")
-                    + "). Use ?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory (docs/deploy.md §3)";
+                    + ")" + (mode == null ? typoHint(url) : "")
+                    + ". Use ?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory (docs/deploy.md §3)";
         }
         String factory = props.getProperty("sslfactory");
         if (factory != null && !ALLOWED_FACTORIES.contains(factory)) {
@@ -112,6 +113,36 @@ public class DatabaseTls {
             }
         }
         return true;
+    }
+
+    /**
+     * URL に sslmode と書いてあるのにドライバが読めないときの、ありがちな書き違い（2026-12-29 に Render で `??` が起きた＝docs/deploy.md §9）。
+     * 何が違いそうかだけを返し、URL は出さない。
+     */
+    static String typoHint(String url) {
+        if (!url.toLowerCase(Locale.ROOT).contains("sslmode")) {
+            return "";
+        }
+        java.util.List<String> hints = new java.util.ArrayList<>();
+        if (url.contains("??")) {
+            hints.add("'?' appears twice");
+        }
+        int q = url.indexOf('?');
+        if (q < 0) {
+            hints.add("there is no '?' before the settings");
+        }
+        if (url.chars().anyMatch((c) -> c > 0x7E)) {
+            hints.add("it contains non-ASCII characters such as full-width ？＆＝");
+        }
+        if (url.chars().anyMatch(Character::isWhitespace)) {
+            hints.add("it contains spaces or line breaks");
+        }
+        if (!url.contains("sslmode")) {
+            hints.add("the name must be lowercase sslmode");
+        }
+        // URL の値の部分（パスワードなど）にも当たりうるので、確かな原因でなく「ありうる原因」として書く（reviewer の指摘 Y4 の案A）
+        return ": the URL mentions sslmode but the driver does not read it"
+                + (hints.isEmpty() ? "" : " (possible causes: " + String.join("; ", hints) + ")");
     }
 
     /** sslmode の値は決まった語のはず。違う値はそのまま出さず、短く切って英数字と - だけにする。 */
