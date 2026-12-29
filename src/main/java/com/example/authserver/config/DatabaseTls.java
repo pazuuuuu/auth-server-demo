@@ -6,6 +6,8 @@ import java.util.Set;
 
 import javax.sql.DataSource;
 
+import com.zaxxer.hikari.HikariDataSource;
+
 import org.postgresql.Driver;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Bean;
@@ -27,14 +29,22 @@ public class DatabaseTls {
     private static final String PREFIX = "jdbc:postgresql:";
     private static final Set<String> LOCAL_HOSTS = Set.of("localhost", "127.0.0.1", "[::1]", "::1");
 
-    /** DataSource の Bean を作った直後（まだ DB につないでいない）に確かめる。SQL の初期化・移行より前。 */
+    /** 証明書を確かめる、このアプリで使ってよい作り方（無し＝既定の LibPQFactory）。ほかは確かめないものがありうるので止める。 */
+    private static final Set<String> ALLOWED_FACTORIES = Set.of("org.postgresql.ssl.LibPQFactory",
+            "org.postgresql.ssl.DefaultJavaSSLFactory");
+
+    /**
+     * DataSource の Bean を作った直後（まだ DB につないでいない）に確かめる。SQL の初期化・移行より前。
+     * 環境の値でなく Bean の実物（`spring.datasource.hikari.*` の bind が済んだ後の URL と、ドライバに渡る properties）を見る。
+     * 順番のない BeanPostProcessor なので、bind（PriorityOrdered）より後に流れる（reviewer の指摘 Y1 の案A）。
+     */
     @Bean
     static BeanPostProcessor databaseTlsCheck(Environment environment) {
         return new BeanPostProcessor() {
             @Override
             public Object postProcessBeforeInitialization(Object bean, String beanName) {
-                if (bean instanceof DataSource) {
-                    String problem = problem(environment.getProperty("spring.datasource.url"));
+                if (bean instanceof DataSource dataSource) {
+                    String problem = problem(dataSource, environment.getProperty("spring.datasource.url"));
                     if (problem != null) {
                         throw new IllegalStateException(problem);
                     }
@@ -44,13 +54,32 @@ public class DatabaseTls {
         };
     }
 
-    /** 問題が無ければ null。あれば、DB_URL で始まり、何をどう直すかを書いたメッセージ。 */
+    static String problem(DataSource dataSource, String configuredUrl) {
+        if (dataSource instanceof HikariDataSource hikari) {
+            return problem(hikari.getJdbcUrl(), hikari.getDataSourceProperties());
+        }
+        // Hikari でなければ実物の値を読めない。PostgreSQL につなぐ設定なら閉じる側に倒す
+        if (configuredUrl != null && configuredUrl.startsWith(PREFIX)) {
+            return "DB_URL: the TLS settings of " + dataSource.getClass().getSimpleName()
+                    + " cannot be checked; use the default HikariDataSource (docs/deploy.md §4)";
+        }
+        return null;
+    }
+
     static String problem(String url) {
+        return problem(url, new Properties());
+    }
+
+    /**
+     * 問題が無ければ null。あれば、DB_URL で始まり、何をどう直すかを書いたメッセージ。
+     * {@code info} はドライバに渡る properties（Hikari の `data-source-properties`）。URL に無い項目はここから効く。
+     */
+    static String problem(String url, Properties info) {
         if (url == null || !url.startsWith(PREFIX)) {
             return null;
         }
-        // ドライバ自身の解析で読む（名前の大小・同じ名前の2度書き・エンコードの扱いをドライバとずらさない）
-        Properties props = Driver.parseURL(url, null);
+        // ドライバ自身の解析で読む（名前の大小・同じ名前の2度書き・エンコード・info との重なりの扱いをドライバとずらさない）
+        Properties props = Driver.parseURL(url, info);
         if (props == null) {
             return "DB_URL: the PostgreSQL URL cannot be parsed";
         }
@@ -63,8 +92,11 @@ public class DatabaseTls {
                     + "). Use ?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory (docs/deploy.md §3)";
         }
         String factory = props.getProperty("sslfactory");
-        if (factory != null && factory.endsWith("NonValidatingFactory")) {
-            return "DB_URL: sslfactory must not skip certificate checks. Use org.postgresql.ssl.DefaultJavaSSLFactory (docs/deploy.md §3)";
+        if (factory != null && !ALLOWED_FACTORIES.contains(factory)) {
+            return "DB_URL: sslfactory must be org.postgresql.ssl.DefaultJavaSSLFactory or LibPQFactory (others may skip certificate checks; docs/deploy.md §3)";
+        }
+        if (props.getProperty("sslhostnameverifier") != null) {
+            return "DB_URL: sslhostnameverifier must not be set (verify-full checks the host name itself; docs/deploy.md §3)";
         }
         return null;
     }

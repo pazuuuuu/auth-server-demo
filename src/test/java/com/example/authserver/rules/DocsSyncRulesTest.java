@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * docs どうし・docs と CI の食い違いのうち、字面で判定できるもの（docs/harness.md §3.1・§7.21）。
- * あわせて、クラウドに置く設定（`render.yaml`・PostgreSQL だけで流す SQL）のうち、テストでは流れないので字面で見るもの（§7.23）。
+ * あわせて、クラウドに置く設定（`render.yaml`・PostgreSQL だけで流す SQL・`Dockerfile` の DB の CA）のうち、テストでは流れないので字面で見るもの（§7.23・§7.25）。
  * 週次レポートの分析で、reviewer が何度も見つけていた形（`review/docs-sync`）を、前の段に移した。
  * 名前が *RulesTest なので Stop フックでも流れる（ただし Stop フックは `src/`・`pom.xml` の変更でしか流れない＝docs・CLAUDE.md・ci.yml だけの変更では流れない。`/pre-pr` と CI で必ず流れる）。
  * 見本（カナリア）はこのクラスの中に置く（{@code RfcConformanceRulesTest} と同じ）。
@@ -197,7 +197,8 @@ class DocsSyncRulesTest {
      * DB の接続の `verify-full`（docs/deploy.md §4）は、Supabase の CA をコンテナの Java が信頼していないと起動で止まる。
      * `Dockerfile` は CI で作らないので字面で見る：最後の `FROM`（動かす像）の中で、`USER` を替える前に
      * CA のファイルを `COPY` して `keytool -importcert … -cacerts` で足す／そのファイルが CA の証明書で、期限まで {@link #CA_MIN_REMAINING} 以上ある。
-     * （限界）Supabase が今その CA で署名しているかは見ない（置いた後に起動できるかで分かる＝docs/deploy.md §6）。
+     * `keytool` の `-file` は `COPY` の行き先と同じであること。
+     * （限界）Supabase が今その CA で署名しているかは見ない（置いた後に起動できるかで分かる＝docs/deploy.md §9）。
      */
     static void checkDbCa(Path dockerfile, String dockerText, Path caFile, byte[] caBytes, java.time.Instant now, Violations v) {
         String[] lines = dockerText.split("\n", -1);
@@ -208,10 +209,14 @@ class DocsSyncRulesTest {
             }
         }
         int copy = -1, importLine = -1, user = -1;
+        String dest = null;
+        Pattern copyLine = Pattern.compile("^\\s*COPY\\s+" + Pattern.quote(caFile.toString()) + "\\s+(\\S+)\\s*$");
         for (int i = Math.max(lastFrom, 0); i < lines.length; i++) {
             String l = lines[i];
-            if (copy < 0 && l.matches("^\\s*COPY\\s+" + Pattern.quote(caFile.toString()) + "\\s+\\S+\\s*$")) {
+            Matcher cm = copyLine.matcher(l);
+            if (copy < 0 && cm.matches()) {
                 copy = i;
+                dest = cm.group(1);
             }
             if (importLine < 0 && l.matches("^\\s*RUN\\s+keytool\\s+-importcert\\s.*-cacerts\\s.*")) {
                 importLine = i;
@@ -220,7 +225,8 @@ class DocsSyncRulesTest {
                 user = i;
             }
         }
-        if (lastFrom < 0 || copy < 0 || importLine < copy || (user >= 0 && importLine > user)) {
+        boolean sameFile = importLine >= 0 && dest != null && lines[importLine].matches(".*\\s-file\\s+" + Pattern.quote(dest) + "(\\s.*)?$");
+        if (lastFrom < 0 || copy < 0 || importLine < copy || (user >= 0 && importLine > user) || !sameFile) {
             v.add(dockerfile, lastFrom < 0 ? 1 : lastFrom + 1, null, DB_CA,
                     "動かす像（最後の `FROM`）で、DB の CA（" + caFile + "）を `COPY` して `USER` の前に `keytool -importcert … -cacerts` で足していない",
                     "`COPY " + caFile + " /tmp/db-ca.crt` と `RUN keytool -importcert -noprompt -cacerts -storepass changeit -alias … -file /tmp/db-ca.crt` を `USER app` の前に書く",
@@ -471,6 +477,29 @@ class DocsSyncRulesTest {
         String inBuild = DOCKER_SAMPLE.replace("RUN build\n", DOCKER_SAMPLE.split("\n")[4] + "\n" + DOCKER_SAMPLE.split("\n")[5] + "\n")
                 .replaceAll("(?m)^(COPY src/main/docker[^\n]*\n)(RUN keytool[^\n]*\n)(USER)", "$3");
         assertThat(caHits(inBuild, now)).containsExactly(DB_CA);
+    }
+
+    private static final String LEAF_CERT = "-----BEGIN CERTIFICATE-----\\nMIIBgzCCASigAwIBAgIUFZk7p1uYmU/TupiqXFxPtKD27v8wCgYIKoZIzj0EAwIw\\nFzEVMBMGA1UEAwwMbGVhZi5leGFtcGxlMCAXDTI2MTIyOTAxNTU0MFoYDzIxMjYx\\nMjA1MDE1NTQwWjAXMRUwEwYDVQQDDAxsZWFmLmV4YW1wbGUwWTATBgcqhkjOPQIB\\nBggqhkjOPQMBBwNCAATio+rW1ABqLqJNg8+BPFgqPDgcIq5W2YFsOayE7DK7egZs\\nUBWvi8pOG4C/9QlQqEnGEJ8bZ0XKvF7tf2ycZ+1eo1AwTjAdBgNVHQ4EFgQUpj69\\nDd0ev7PKhaL2YmJpzo+IwJIwHwYDVR0jBBgwFoAUpj69Dd0ev7PKhaL2YmJpzo+I\\nwJIwDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNJADBGAiEAm4NZnwnFCZmuTAhb\\nGhFGQzfcRqeBuJ13NyVa9KnIKf0CIQCZ8ybMNVckp4Aul8NrauSV3ZmUiNecaF5x\\nygkV6BkfEg==\\n-----END CERTIFICATE-----\\n";
+
+    @Test
+    void DBのCAの行の順番やファイルが違えば当たる() throws IOException {
+        java.time.Instant now = java.time.Instant.parse("2026-12-29T00:00:00Z");
+        String[] l = DOCKER_SAMPLE.split("\n");
+        // keytool が COPY より前
+        assertThat(caHits(DOCKER_SAMPLE.replace(l[4] + "\n" + l[5] + "\n", l[5] + "\n" + l[4] + "\n"), now)).containsExactly(DB_CA);
+        // keytool の -file が COPY の行き先と違う（像を作るところで失敗する）
+        assertThat(caHits(DOCKER_SAMPLE.replace("-file /tmp/db-ca.crt", "-file /tmp/other.crt"), now)).containsExactly(DB_CA);
+    }
+
+    @Test
+    void DBのCAのファイルがCAでないか読めなければ当たる() {
+        java.time.Instant now = java.time.Instant.parse("2026-12-29T00:00:00Z");
+        Violations leaf = new Violations("DocsSyncRulesTest", false);
+        checkDbCa(DOCKERFILE, DOCKER_SAMPLE, DB_CA_FILE, LEAF_CERT.getBytes(StandardCharsets.US_ASCII), now, leaf);
+        assertThat(leaf.ruleIds()).containsExactly(DB_CA);
+        Violations junk = new Violations("DocsSyncRulesTest", false);
+        checkDbCa(DOCKERFILE, DOCKER_SAMPLE, DB_CA_FILE, "not a certificate".getBytes(StandardCharsets.US_ASCII), now, junk);
+        assertThat(junk.ruleIds()).containsExactly(DB_CA);
     }
 
     @Test

@@ -10,6 +10,7 @@ v0.3（2026-12-29。DB の接続を `verify-full` にした＝§4・§9。v0.2�
 | DB | 止まっていた Supabase のプロジェクト（ムンバイ）を起こし直して使う | シンガポールに作り直す（Render と同じ地域で DB の呼び出しが速いが、作り直しになる） |
 | 誰がログインできるか | 誰でも登録できる画面を作る（次の PR）。入力は利用者名とパスワードだけ。守りは回数制限・全体の上限・一定の日数で自動で消す | 自分のデモ利用者だけ（いたずらの心配はほぼ無いが、ほかの人が自分のスマホで試せない）／メールで確かめる（送信サービスの鍵と個人情報が要る）／パスキーだけで登録（流れを作り直すので大きい）／人かどうかの確かめ（外のサービスの鍵が要る） |
 | 置く RP | SPA だけ（静的サイトは無料でも止まらない） | サーバー側の RP も（Java のサービスがもう1つ増え、15分で止まるものが2つになる） |
+| DB の証明書を確かめる CA をどこで信頼するか（2026-12-29・v0.3） | Java の信頼する CA の一覧（`cacerts`）に Supabase のルート CA を足し、`DefaultJavaSSLFactory` で使う。Supabase が公開の CA に替えても通る。見直すきっかけ：この JVM から外へ HTTPS を出す機能を足すとき（Supabase の CA がそこでも信頼される） | DB の接続だけに絞る（`sslrootcert` で CA のファイルを指す。信頼の範囲は狭いが、Supabase が CA を替えると起動で止まる） |
 | 公開する URL | Render が付ける `https://<名前>.onrender.com` | 独自ドメイン（取得と DNS の設定が要る）。要るようになったら新しい判断として決める。そのときパスキーは登録し直し |
 
 ## 2. 入れたもの
@@ -22,7 +23,7 @@ v0.3（2026-12-29。DB の接続を `verify-full` にした＝§4・§9。v0.2�
 | 設定 `SPA_ORIGIN`（`app.spa-origin`） | SPA の origin。redirect_uri・ログアウト後の戻り先・CORS がこの1つになる。https か、http の `127.0.0.1`・`[::1]` だけ。形が違えば起動しない。無ければ手元の `http://127.0.0.1:9100` |
 | `schema-postgresql.sql` | PostgreSQL のときだけ `schema.sql` の後に流す（`spring.sql.init.platform=postgresql`・`schema-locations` で順番を決める）。全部の表の RLS を有効にする（§4）。手元の H2（`scripts/run-local.sh`）は platform を `h2` にして読まない |
 | `src/main/docker/supabase-root-2021.crt` | Supabase のルート CA（`Supabase Root 2021 CA`。公開の証明書で秘密ではない。期限 2031-04-26。SHA-256 の指紋 `80:70:25:AD:…:CA:FA`）。`Dockerfile` が Java の信頼する CA に足す（公開の CA もそのまま信頼する） |
-| `DatabaseTls` | DB の URL が PostgreSQL で、手元（localhost・127.0.0.1・::1）でなければ、`sslmode=verify-full` でないと DB につなぐ前に起動を止める。`NonValidatingFactory` も止める。URL はドライバ自身の解析で読む。メッセージに URL は出さない |
+| `DatabaseTls` | DB の URL が PostgreSQL で、手元（localhost・127.0.0.1・::1）でなければ、`sslmode=verify-full` でないと DB につなぐ前に起動を止める。`sslfactory` は `DefaultJavaSSLFactory`・`LibPQFactory` だけ、`sslhostnameverifier` は止める。見るのは作られた DataSource の実物（`spring.datasource.hikari.*` の上書き・ドライバに渡る properties も含む）。Hikari でない DataSource なら止める。URL はドライバ自身の解析で読む。メッセージに URL は出さない |
 | 設定 `PORT`（`server.port`） | 待ち受けのポート。Render が渡す。無ければ 8080 |
 | 設定 `FORWARD_HEADERS_STRATEGY`（`server.forward-headers-strategy`） | Render では `native`。TLS を終端するプロキシが付けた `X-Forwarded-Proto` 等を信じて、元の https を知る。無いとパスキーでログインしても RP に戻らない（`docs/test-rp.md` §6.1）。既定は `none` |
 
@@ -104,8 +105,11 @@ v0.3（2026-12-29。DB の接続を `verify-full` にした＝§4・§9。v0.2�
 
 ## 9. DB の接続を `verify-full` にする（v0.3・2026-12-29）
 
-すでに置いてある認可サーバの `DB_URL` を変える手順。この版から `verify-full` でない URL では起動しないので、**マージより前に** `DB_URL` を変えておく（作り直しを1回で済ませる）。
+すでに置いてある認可サーバの `DB_URL` を変える手順。この版から `verify-full` でない URL では起動しないので、**マージの直前に** `DB_URL` を変えておく（作り直しを1回で済ませる）。
 
+前の版の像には Supabase の CA が無い。無料枠は15分使わないと止まり、次のアクセスで起き直すので、保存した後に前の版が起き直すと、新しい `DB_URL` では起動できないことがある（Render が「Save only」の値を起き直しで使うかは、確かめていない。書き手の理解）。だから 1. と 2. の間を空けない。
+
+0. （できれば・PC で）マージの前に、pooler の証明書がこの CA のものでホスト名も合うかを確かめる（OpenSSL 1.1.1 以降。Mac は Homebrew の `openssl`）：`openssl s_client -starttls postgres -connect <pooler のホスト>:5432 -CAfile src/main/docker/supabase-root-2021.crt -verify_hostname <pooler のホスト> -verify_return_error </dev/null`。`Verify return code: 0 (ok)` なら通る
 1. Render の `auth-server-demo` → Environment → `DB_URL` の `?sslmode=require` を `?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory` に替え、**「Save only」**で保存する（今の版は、作り直すまで前の値で動き続ける）
 2. この版をマージする。Render が作り直し、新しい `DB_URL` で起動する
 3. Live になれば、pooler の証明書を確かめてつながっている。止まれば、ログの `Caused by` を見る：
@@ -113,5 +117,7 @@ v0.3（2026-12-29。DB の接続を `verify-full` にした＝§4・§9。v0.2�
    - `verifyPeerName` で止まる：証明書のホスト名が、`DB_URL` のホストと合わない。Supabase の「Connect」の画面に出るホストか確かめる
    - `DB_URL: sslmode must be verify-full`：1. が保存されていない
 
-止まっても、Render は前の版を動かし続ける（作り直しが失敗すると、前に Live だった版のまま）。
+止まったときの戻し方：`DB_URL` を `?sslmode=require` に戻して「Save only」にする（前の版が起き直しても動く。今の版は `require` では起動しないので、作り直しはしない）。CA か URL を直してから、もう一度 1. から行う。作り直しが失敗しても前に Live だった版が動き続ける、というのも書き手の理解で、確かめていない。
+
+2026-12-29 の切り替えでは、1. を PR を作る前に済ませた（この節を書く前）。
 

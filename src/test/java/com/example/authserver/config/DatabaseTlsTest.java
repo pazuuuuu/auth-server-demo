@@ -28,6 +28,8 @@ class DatabaseTlsTest {
                 HOST + "?SSLMODE=verify-full", // ドライバは名前の大小を区別するので、これは効かない
                 HOST + "?sslmode=verify-full&sslmode=require", // 後ろが効く
                 HOST + "?sslmode=verify-full&sslfactory=org.postgresql.ssl.NonValidatingFactory",
+                HOST + "?sslmode=verify-full&sslfactory=com.example.TrustEverythingFactory", // 決めたもの以外は止める
+                HOST + "?sslmode=verify-full&sslhostnameverifier=com.example.AnyHost",
                 "jdbc:postgresql://localhost:5432,db.example.com:5432/postgres?sslmode=require", // 1つでも外なら確かめる
         }) {
             assertThat(DatabaseTls.problem(bad)).as(bad).startsWith("DB_URL: ");
@@ -51,6 +53,31 @@ class DatabaseTlsTest {
     }
 
     @Test
+    void ドライバに渡るpropertiesからの抜け道も止める() {
+        java.util.Properties factory = new java.util.Properties();
+        factory.setProperty("sslfactory", "org.postgresql.ssl.NonValidatingFactory");
+        assertThat(DatabaseTls.problem(HOST + "?sslmode=verify-full", factory)).startsWith("DB_URL: sslfactory");
+        java.util.Properties verifier = new java.util.Properties();
+        verifier.setProperty("sslhostnameverifier", "com.example.AnyHost");
+        assertThat(DatabaseTls.problem(HOST + "?sslmode=verify-full", verifier)).startsWith("DB_URL: sslhostnameverifier");
+        // URL にホストが無く、properties でホストを外に向ける
+        java.util.Properties host = new java.util.Properties();
+        host.setProperty("PGHOST", "db.example.com");
+        assertThat(DatabaseTls.problem("jdbc:postgresql:postgres?sslmode=disable", host)).as("PGHOST").startsWith("DB_URL: sslmode");
+        // properties の sslmode は URL の sslmode に負ける（URL が勝つ）
+        java.util.Properties mode = new java.util.Properties();
+        mode.setProperty("sslmode", "verify-full");
+        assertThat(DatabaseTls.problem(HOST + "?sslmode=require", mode)).startsWith("DB_URL: sslmode");
+    }
+
+    @Test
+    void Hikariでないデータソースは確かめられないのでPostgreSQLなら止める() {
+        DataSource other = new org.springframework.jdbc.datasource.SimpleDriverDataSource();
+        assertThat(DatabaseTls.problem(other, HOST + "?sslmode=verify-full")).startsWith("DB_URL: the TLS settings");
+        assertThat(DatabaseTls.problem(other, "jdbc:h2:mem:x")).isNull();
+    }
+
+    @Test
     void メッセージにURLやパスワードを出さない() {
         String url = HOST + "?user=postgres.abcdefghij&password=s3cret-pass&sslmode=require";
         assertThat(DatabaseTls.problem(url)).contains("'require'").doesNotContain("s3cret-pass")
@@ -60,12 +87,50 @@ class DatabaseTlsTest {
 
     @Test
     void DataSourceを作った時点でDBにつなぐ前に止める() {
-        BeanPostProcessor check = DatabaseTls.databaseTlsCheck(
-                new MockEnvironment().withProperty("spring.datasource.url", HOST + "?sslmode=require"));
-        DataSource dataSource = new HikariDataSource();
+        BeanPostProcessor check = DatabaseTls.databaseTlsCheck(new MockEnvironment());
+        HikariDataSource dataSource = new HikariDataSource();
+        dataSource.setJdbcUrl(HOST + "?sslmode=require");
         assertThatThrownBy(() -> check.postProcessBeforeInitialization(dataSource, "dataSource"))
                 .isInstanceOf(IllegalStateException.class).hasMessageStartingWith("DB_URL: sslmode must be verify-full");
         // DataSource でない Bean は見ない
         assertThat(check.postProcessBeforeInitialization("x", "other")).isEqualTo("x");
+    }
+
+    /**
+     * Spring Boot の DataSource の自動設定に組み込まれて、SQL の初期化（DB につなぐ）より前に効くこと（reviewer の指摘 Y2 の案A）。
+     * Hikari は作っただけではつながないので、ホストは解決できない名前でよい。初期化より後に効いていれば、つなぐ所で別のエラーになる。
+     */
+    private final org.springframework.boot.test.context.runner.ApplicationContextRunner runner =
+            new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                    .withConfiguration(org.springframework.boot.autoconfigure.AutoConfigurations.of(
+                            org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration.class,
+                            org.springframework.boot.autoconfigure.sql.init.SqlInitializationAutoConfiguration.class))
+                    .withUserConfiguration(DatabaseTls.class)
+                    .withPropertyValues("spring.datasource.username=postgres", "spring.datasource.password=unused",
+                            "spring.sql.init.mode=always", "spring.sql.init.schema-locations=classpath:schema.sql");
+
+    @Test
+    void 起動のときDBにつなぐ前に止まる() {
+        runner.withPropertyValues("spring.datasource.url=jdbc:postgresql://db.invalid:5432/postgres?sslmode=require")
+                .run((context) -> assertThat(context).hasFailed().getFailure().rootCause()
+                        .hasMessageStartingWith("DB_URL: sslmode must be verify-full"));
+        // hikari.jdbc-url で上書きした値も見る（環境の spring.datasource.url だけでは抜けられる）
+        runner.withPropertyValues("spring.datasource.url=jdbc:postgresql://db.invalid:5432/postgres?sslmode=verify-full",
+                "spring.datasource.hikari.jdbc-url=jdbc:postgresql://db.invalid:5432/postgres?sslmode=disable")
+                .run((context) -> assertThat(context).hasFailed().getFailure().rootCause()
+                        .hasMessageStartingWith("DB_URL: sslmode must be verify-full"));
+        // data-source-properties から証明書の確かめを飛ばす
+        runner.withPropertyValues("spring.datasource.url=jdbc:postgresql://db.invalid:5432/postgres?sslmode=verify-full",
+                "spring.datasource.hikari.data-source-properties.sslfactory=org.postgresql.ssl.NonValidatingFactory")
+                .run((context) -> assertThat(context).hasFailed().getFailure().rootCause()
+                        .hasMessageStartingWith("DB_URL: sslfactory"));
+    }
+
+    @Test
+    void 手元のH2なら確かめずに起動する() {
+        runner.withPropertyValues("spring.datasource.url=jdbc:h2:mem:tls;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE",
+                "spring.datasource.username=sa", "spring.datasource.password=",
+                "spring.sql.init.mode=never")
+                .run((context) -> assertThat(context).hasNotFailed());
     }
 }

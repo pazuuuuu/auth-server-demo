@@ -213,8 +213,8 @@
     {
       "id": "db-tls-check-runs-on-datasource",
       "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
-      "find": "if (bean instanceof DataSource) {",
-      "replace": "if (bean instanceof String) {",
+      "find": "String problem = problem(dataSource, environment.getProperty(\"spring.datasource.url\"));",
+      "replace": "String problem = null;",
       "runner": "maven",
       "tests": "DatabaseTlsTest",
       "why": "起動の確かめが DataSource に効かないと、確かめの関数のテストが通っていても verify-full でない URL で起動する",
@@ -223,11 +223,11 @@
     {
       "id": "db-tls-rejects-nonvalidating-factory",
       "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
-      "find": "factory.endsWith(\"NonValidatingFactory\")",
-      "replace": "factory.endsWith(\"NoSuchFactory\")",
+      "find": "factory != null && !ALLOWED_FACTORIES.contains(factory)",
+      "replace": "factory != null && factory.endsWith(\"NonValidatingFactory\")",
       "runner": "maven",
       "tests": "DatabaseTlsTest",
-      "why": "sslmode=verify-full でも NonValidatingFactory を指定すると証明書を確かめない",
+      "why": "決めた作り方（LibPQFactory・DefaultJavaSSLFactory）以外を通すと、名前の違う「確かめない」作り方で証明書の確かめを飛ばせる",
       "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
     },
     {
@@ -239,6 +239,26 @@
       "tests": "DocsSyncRulesTest",
       "why": "Dockerfile は CI で作らないので、CA を足す行を消しても CI は通り、置いた後の起動で初めて止まる",
       "from": "DB の接続を verify-full にする PR＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-check-is-registered",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "    @Bean\n    static BeanPostProcessor databaseTlsCheck",
+      "replace": "    static BeanPostProcessor databaseTlsCheck",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "確かめの Bean が登録されないと、関数のテストが通っていても起動では何も確かめない（Spring の設定のコードは壊しても落ちにくい＝§7.22）",
+      "from": "DB の接続を verify-full にする PR の reviewer の指摘＝docs/harness.md §7.25"
+    },
+    {
+      "id": "db-tls-reads-the-real-datasource",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "return problem(hikari.getJdbcUrl(), hikari.getDataSourceProperties());",
+      "replace": "return problem(configuredUrl);",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "環境の spring.datasource.url だけを見ると、hikari.jdbc-url・data-source-properties で確かめを抜けられる",
+      "from": "DB の接続を verify-full にする PR の reviewer の指摘＝docs/harness.md §7.25"
     }
   ]
 }
