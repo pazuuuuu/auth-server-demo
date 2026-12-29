@@ -36,6 +36,14 @@ public class LoginAttemptLimiter {
     /** 利用者名の欄は何でも送れるので、鍵にする長さを切る（メモリを使わせない） */
     static final int MAX_USERNAME_LENGTH = 64;
 
+    /**
+     * 何のパスワードか。利用者名の単位と組の鍵は種類ごとに分ける（どちらの鍵にも種類の印を付ける。ログインの利用者名に
+     * 入れ直しの鍵と同じ文字列を入れても、入れ直しの数えには入らない＝reviewer の指摘 R2）。送り元の単位は共有する。
+     */
+    public enum Kind {
+        LOGIN, REAUTHENTICATE
+    }
+
     private final Counter perPair;
     private final Counter perClient;
     private final Counter perUser;
@@ -59,9 +67,9 @@ public class LoginAttemptLimiter {
      * パスワードを確かめてよいか。どれかの単位で上限に達していれば false（数えない。この窓の間は、正しいパスワードでも断る）。
      * true なら、失敗として1つ数えておく（予約）。確かめた後に {@link #succeeded} か {@link #abandoned} を呼ぶ（失敗なら何もしない）。
      */
-    public synchronized boolean tryBegin(String username, String client) {
+    public synchronized boolean tryBegin(Kind kind, String username, String client) {
         Instant now = clock.instant();
-        String user = user(username);
+        String user = user(kind, username);
         if (perPair.reached(user + "\n" + client, now) || perClient.reached(client, now) || perUser.reached(user, now)) {
             return false;
         }
@@ -72,24 +80,24 @@ public class LoginAttemptLimiter {
     }
 
     /** 成功：組の数を0に、送り元・利用者名は予約だけ戻す（それまでの失敗は残す：当てた後に数を戻して続けられないように）。 */
-    public synchronized void succeeded(String username, String client) {
-        String user = user(username);
+    public synchronized void succeeded(Kind kind, String username, String client) {
+        String user = user(kind, username);
         perPair.reset(user + "\n" + client);
         perClient.subtract(client);
         perUser.subtract(user);
     }
 
     /** 確かめられなかった（DB が落ちているなど）：予約を全部戻す。 */
-    public synchronized void abandoned(String username, String client) {
-        String user = user(username);
+    public synchronized void abandoned(Kind kind, String username, String client) {
+        String user = user(kind, username);
         perPair.subtract(user + "\n" + client);
         perClient.subtract(client);
         perUser.subtract(user);
     }
 
-    private static String user(String username) {
+    private static String user(Kind kind, String username) {
         String u = username == null ? "" : username;
-        return u.length() > MAX_USERNAME_LENGTH ? u.substring(0, MAX_USERNAME_LENGTH) : u;
+        return kind.name() + ":" + (u.length() > MAX_USERNAME_LENGTH ? u.substring(0, MAX_USERNAME_LENGTH) : u);
     }
 
     private static final class Counter {

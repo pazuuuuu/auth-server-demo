@@ -129,6 +129,31 @@ class LoginRateLimitTest {
         mvc.perform(login("grace", PASSWORD, "192.0.2.4")).andExpect(authenticated());
     }
 
+    @Test
+    void ログインの利用者名に内部IDを入れて失敗させても_入れ直しは締め出されない() throws Exception {
+        // 内部 ID は sub として RP から見える。ログインはいない名前も数えるので、同じ表なら他人の入れ直しを締め出せた（reviewer の指摘 R2）
+        String id = users.findById("grace").orElseThrow().getUserId();
+        for (int i = 0; i < 7; i++) {
+            fail("REAUTHENTICATE:" + id, "192.0.2." + (20 + i), 1);
+            fail(id, "192.0.2." + (40 + i), 1);
+        }
+        org.springframework.mock.web.MockHttpSession session = (org.springframework.mock.web.MockHttpSession) mvc
+                .perform(login("grace", PASSWORD, "192.0.2.3")).andExpect(authenticated()).andReturn().getRequest().getSession();
+        mvc.perform(reauth(session, PASSWORD)).andExpect(redirectedUrl("/?reauthenticated"));
+    }
+
+    @Test
+    void 入れ直しに成功すれば組の数は戻る() throws Exception {
+        org.springframework.mock.web.MockHttpSession session = (org.springframework.mock.web.MockHttpSession) mvc
+                .perform(login("grace", PASSWORD, "192.0.2.3")).andExpect(authenticated()).andReturn().getRequest().getSession();
+        for (int round = 0; round < 2; round++) {
+            for (int i = 0; i < 2; i++) {
+                mvc.perform(reauth(session, "wrong-" + i)).andExpect(redirectedUrl("/reauthenticate?error"));
+            }
+            mvc.perform(reauth(session, PASSWORD)).andExpect(redirectedUrl("/?reauthenticated"));
+        }
+    }
+
     private static MockHttpServletRequestBuilder reauth(org.springframework.mock.web.MockHttpSession session, String password) {
         return post("/reauthenticate").session(session).with(csrf()).with((r) -> {
             r.setRemoteAddr("192.0.2.3");

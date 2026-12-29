@@ -1,6 +1,8 @@
 package com.example.authserver.config;
 
 import com.example.authserver.service.LoginAttemptLimiter;
+
+import static com.example.authserver.service.LoginAttemptLimiter.Kind.LOGIN;
 import com.example.authserver.service.LoginLockedException;
 import com.example.authserver.service.SignupRateLimiter;
 
@@ -30,21 +32,21 @@ final class RateLimitedAuthenticationManager implements AuthenticationManager {
     public Authentication authenticate(Authentication authentication) throws AuthenticationException {
         String username = authentication.getName();
         String client = SignupRateLimiter.clientKey(remoteAddress(authentication));
-        if (!limiter.tryBegin(username, client)) {
+        if (!limiter.tryBegin(LOGIN, username, client)) {
             throw new LoginLockedException();
         }
         try {
             Authentication result = delegate.authenticate(authentication);
-            limiter.succeeded(username, client);
+            limiter.succeeded(LOGIN, username, client);
             return result;
         } catch (AuthenticationServiceException ex) {
             // 確かめられなかった（DB が落ちているなど）。利用者の失敗としては数えない
-            limiter.abandoned(username, client);
+            limiter.abandoned(LOGIN, username, client);
             throw ex;
         } catch (AuthenticationException ex) {
             throw ex;
         } catch (RuntimeException ex) {
-            limiter.abandoned(username, client);
+            limiter.abandoned(LOGIN, username, client);
             throw ex;
         }
     }

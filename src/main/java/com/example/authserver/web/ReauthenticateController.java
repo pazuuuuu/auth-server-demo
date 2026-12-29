@@ -11,6 +11,8 @@ import org.springframework.stereotype.Controller;
 import com.example.authserver.service.LoginAttemptLimiter;
 import com.example.authserver.service.SignupRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
+
+import static com.example.authserver.service.LoginAttemptLimiter.Kind.REAUTHENTICATE;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -23,8 +25,6 @@ import java.time.Clock;
  */
 @Controller
 public class ReauthenticateController {
-
-    static final String REAUTH_PREFIX = "reauthenticate:";
 
     private final UserDetailsService users;
     private final PasswordEncoder passwordEncoder;
@@ -49,23 +49,23 @@ public class ReauthenticateController {
     public String reauthenticate(@RequestParam("password") String password, Authentication authentication, HttpSession session,
             HttpServletRequest request) {
         // 入れ直しの失敗もログインと同じ仕組みで数える（docs/deploy.md §11。盗んだセッションからパスワードを当て続けさせない）。
-        // 利用者名の単位は内部 ID に印を付けて、ログインの利用者名とは別に数える。送り元はログインと共有する
-        String key = REAUTH_PREFIX + authentication.getName();
+        // 利用者名の単位は内部 ID で、種類（入れ直し）を分けて、ログインの利用者名とは別に数える。送り元はログインと共有する
+        String key = authentication.getName();
         String client = SignupRateLimiter.clientKey(request.getRemoteAddr());
-        if (!attempts.tryBegin(key, client)) {
+        if (!attempts.tryBegin(REAUTHENTICATE, key, client)) {
             return "redirect:/reauthenticate?locked";
         }
         boolean ok;
         try {
             ok = matches(authentication.getName(), password);
         } catch (RuntimeException ex) {
-            attempts.abandoned(key, client);
+            attempts.abandoned(REAUTHENTICATE, key, client);
             throw ex;
         }
         if (!ok) {
             return "redirect:/reauthenticate?error";
         }
-        attempts.succeeded(key, client);
+        attempts.succeeded(REAUTHENTICATE, key, client);
         RecentAuthentication.record(session, clock);
         return "redirect:/?reauthenticated";
     }
