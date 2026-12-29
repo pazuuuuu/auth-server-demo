@@ -1,5 +1,7 @@
 package com.example.authserver.config;
 
+import java.util.Map;
+
 import org.springframework.beans.factory.annotation.Value;
 
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -43,6 +45,9 @@ import org.springframework.security.web.webauthn.authentication.WebAuthnAuthenti
 import org.springframework.context.ApplicationEventPublisher;
 import com.example.authserver.web.PasskeyRegistrationRejectedFilter;
 import com.example.authserver.web.ReauthenticationRequiredFilter;
+import com.example.authserver.service.LoginLockedException;
+import org.springframework.security.web.authentication.ExceptionMappingAuthenticationFailureHandler;
+import com.example.authserver.service.LoginAttemptLimiter;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 
@@ -123,11 +128,11 @@ public class SecurityConfig {
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http, ObjectProvider<Clock> clock,
             ApplicationEventPublisher events, UserRepository users, PasswordEncoder passwordEncoder,
             WebAuthnRelyingPartyOperations relyingPartyOperations, UserDetailsService userDetailsService,
-            CorsConfigurationSource browserClientCors) throws Exception {
+            CorsConfigurationSource browserClientCors, LoginAttemptLimiter loginAttempts) throws Exception {
         http
             // フォームのログインは利用者名で探す（ログインした後の名前は内部 ID＝docs/harness.md §7.14）。
             // 親の認証マネージャー（ID で探す UserDetailsService の Bean）には流さない：利用者名の欄に ID を入れてもログインさせない
-            .authenticationManager(passwordLoginManager(users, passwordEncoder, events))
+            .authenticationManager(new RateLimitedAuthenticationManager(passwordLoginManager(users, passwordEncoder, events), loginAttempts))
             // 上のチェーンはトークンの窓口を POST、userinfo を GET・POST だけ受けるので、ブラウザの事前確認（OPTIONS）はこちらに来る。
             // 同じ設定で答える（許すのは BrowserClientCors の窓口だけで、ログイン・同意の画面には付かない）
             .cors((cors) -> cors.configurationSource(browserClientCors))
@@ -150,6 +155,8 @@ public class SecurityConfig {
             // authorization server filter chain
             .formLogin(form -> form
                 .loginPage(SecurityConstants.LOGIN_URL)
+                // 失敗の回数の上限で断ったときは ?locked（docs/deploy.md §11）。ほかの失敗は今までどおり ?error
+                .failureHandler(loginFailureHandler())
                 .permitAll()
             )
             // RP ID・origin と検証の強さは webAuthnRelyingPartyOperations の Bean が決める（DSL の rpId 等は Bean があると使われない）
@@ -164,6 +171,13 @@ public class SecurityConfig {
         sameSessionHandlingAsPasswordLogin(chain, http.getSharedObject(SessionAuthenticationStrategy.class), events,
                 new ProviderManager(new PasskeyLoginAuthenticationProvider(relyingPartyOperations, userDetailsService)));
         return chain;
+    }
+
+    static ExceptionMappingAuthenticationFailureHandler loginFailureHandler() {
+        ExceptionMappingAuthenticationFailureHandler handler = new ExceptionMappingAuthenticationFailureHandler();
+        handler.setDefaultFailureUrl(SecurityConstants.LOGIN_URL + "?error");
+        handler.setExceptionMappings(Map.of(LoginLockedException.class.getName(), SecurityConstants.LOGIN_URL + "?locked"));
+        return handler;
     }
 
     static AuthenticationManager passwordLoginManager(UserRepository users, PasswordEncoder passwordEncoder,

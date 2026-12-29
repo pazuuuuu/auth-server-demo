@@ -8,6 +8,11 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Controller;
+import com.example.authserver.service.LoginAttemptLimiter;
+import com.example.authserver.service.SignupRateLimiter;
+import jakarta.servlet.http.HttpServletRequest;
+
+import static com.example.authserver.service.LoginAttemptLimiter.Kind.REAUTHENTICATE;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -25,7 +30,11 @@ public class ReauthenticateController {
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
 
-    public ReauthenticateController(UserDetailsService users, PasswordEncoder passwordEncoder, ObjectProvider<Clock> clock) {
+    private final LoginAttemptLimiter attempts;
+
+    public ReauthenticateController(UserDetailsService users, PasswordEncoder passwordEncoder, ObjectProvider<Clock> clock,
+            LoginAttemptLimiter attempts) {
+        this.attempts = attempts;
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.clock = clock.getIfAvailable(Clock::systemUTC);
@@ -37,10 +46,26 @@ public class ReauthenticateController {
     }
 
     @PostMapping("/reauthenticate")
-    public String reauthenticate(@RequestParam("password") String password, Authentication authentication, HttpSession session) {
-        if (!matches(authentication.getName(), password)) {
+    public String reauthenticate(@RequestParam("password") String password, Authentication authentication, HttpSession session,
+            HttpServletRequest request) {
+        // 入れ直しの失敗もログインと同じ仕組みで数える（docs/deploy.md §11。盗んだセッションからパスワードを当て続けさせない）。
+        // 利用者名の単位は内部 ID で、種類（入れ直し）を分けて、ログインの利用者名とは別に数える。送り元はログインと共有する
+        String key = authentication.getName();
+        String client = SignupRateLimiter.clientKey(request.getRemoteAddr());
+        if (!attempts.tryBegin(REAUTHENTICATE, key, client)) {
+            return "redirect:/reauthenticate?locked";
+        }
+        boolean ok;
+        try {
+            ok = matches(authentication.getName(), password);
+        } catch (RuntimeException ex) {
+            attempts.abandoned(REAUTHENTICATE, key, client);
+            throw ex;
+        }
+        if (!ok) {
             return "redirect:/reauthenticate?error";
         }
+        attempts.succeeded(REAUTHENTICATE, key, client);
         RecentAuthentication.record(session, clock);
         return "redirect:/?reauthenticated";
     }

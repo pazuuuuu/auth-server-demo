@@ -18,6 +18,9 @@
             <div th:if="${param.error}" class="alert alert-error">
                 The password is incorrect.
             </div>
+            <div th:if="${param.locked}" class="alert alert-error">
+                Too many failed attempts. Please try again later.
+            </div>
             <div class="form-group">
                 <label for="password">Password</label>
                 <input type="password" id="password" name="password" class="form-control" autofocus required>
