@@ -42,6 +42,8 @@ class DocsSyncRulesTest {
     private static final Path REVIEWER = Paths.get(".claude/agents/harness-reviewer.md");
     /** 表の行の頭の観点ID（`| `review/xxx` |`）。 */
     private static final Pattern VIEWPOINT_ROW = Pattern.compile("^\\| `(review/[^`\\s]+)` \\|");
+    /** 表の見出しの行（最初のセルがちょうど `観点ID`）。見ることの文に「観点ID」とあるだけの行は飛ばさない。 */
+    private static final Pattern TABLE_HEAD = Pattern.compile("^\\s*\\|\\s*観点ID\\s*\\|");
     /** 表の区切りの行（`|---|---|`）。 */
     private static final Pattern TABLE_RULE = Pattern.compile("^\\s*\\|[-:| ]+\\|\\s*$");
     private static final Path CLAUDE = Paths.get("CLAUDE.md");
@@ -502,7 +504,7 @@ class DocsSyncRulesTest {
         for (String row : text.substring(pos, to).split("\n", -1)) {
             int line = lineOf(text, pos);
             pos += row.length() + 1;
-            if (!row.stripLeading().startsWith("|") || row.contains("観点ID") || TABLE_RULE.matcher(row).matches()) {
+            if (!row.stripLeading().startsWith("|") || TABLE_HEAD.matcher(row).find() || TABLE_RULE.matcher(row).matches()) {
                 continue;   // 表の外の文・表の見出しの行・区切りの行
             }
             Matcher m = VIEWPOINT_ROW.matcher(row);
@@ -1019,8 +1021,15 @@ class DocsSyncRulesTest {
         assertThat(viewpointHits(REVIEWER_SAMPLE, HARNESS_SAMPLE.replace("| `review/b` | y | — |\n| `review/a` | x | — |\n", ""))).containsExactly(VIEWPOINTS);
         // 読めない行（空白が無い・2つ・バッククォート無し・打ち消し線・太字・字下げ）は、黙って数えずに見逃さない
         for (String bad : new String[] {"|`review/a`| x |", "|  `review/a` | x |", "| review/a | x |", "| ~~`review/a`~~ | x |", "| **`review/a`** | x |", "  | `review/a` | x |"}) {
-            assertThat(viewpointHits(REVIEWER_SAMPLE.replace("| `review/a` | x |", bad), HARNESS_SAMPLE)).as(bad).contains(VIEWPOINTS);
+            // 読めない行（1件）と、読めなかったので §3.2 にだけあることになった review/a（1件）
+            assertThat(viewpointHits(REVIEWER_SAMPLE.replace("| `review/a` | x |", bad), HARNESS_SAMPLE)).as(bad).containsExactly(VIEWPOINTS, VIEWPOINTS);
         }
+        // 片方の表にだけある観点の行が崩れている（読めない行を当てなければ、黙って見逃す形）
+        assertThat(viewpointHits(REVIEWER_SAMPLE.replace("| `review/b` | y |\n", "| `review/b` | y |\n|`review/e`| z |\n"), HARNESS_SAMPLE))
+                .containsExactly(VIEWPOINTS);
+        // 見ることの文に「観点ID」とある観点を、片方にだけ足す（見出しとして飛ばさない）
+        assertThat(viewpointHits(REVIEWER_SAMPLE.replace("| `review/b` | y |\n", "| `review/b` | y |\n| `review/e` | 観点ID の付け方 |\n"), HARNESS_SAMPLE))
+                .containsExactly(VIEWPOINTS);
     }
 
     @Test
