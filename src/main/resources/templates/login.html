@@ -20,6 +20,9 @@
             <div th:if="${param.error}" class="alert alert-error">
                 Invalid username or password.
             </div>
+            <div th:if="${param.locked}" class="alert alert-error">
+                Too many failed sign-in attempts. Please try again later.
+            </div>
             <div th:if="${param.signedup}" class="alert alert-success">
                 Account created. Sign in with your new username and password.
             </div>

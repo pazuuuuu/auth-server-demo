@@ -399,6 +399,46 @@
       "tests": "DocsSyncRulesTest",
       "why": "既定に値を入れると FORWARD_HEADERS_STRATEGY=none の所でも Tomcat がプロキシのヘッダーを信じ、利用者が書いた X-Forwarded-For で数える（reviewer の指摘 R1）。行を消すと render.yaml の CLIENT_IP_HEADER が Tomcat に渡らない",
       "from": "docs/deploy.md §10.2・docs/harness.md §7.27"
+    },
+    {
+      "id": "login-blocked-before-password",
+      "file": "src/main/java/com/example/authserver/web/LoginRateLimitFilter.java",
+      "find": "if (limiter.isBlocked(username, client)) {",
+      "replace": "if (false && limiter.isBlocked(username, client)) {",
+      "runner": "maven",
+      "tests": "LoginRateLimitTest",
+      "why": "上限に達しても断らなければ、パスワードを当て続けられる",
+      "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
+    },
+    {
+      "id": "login-counts-per-client",
+      "file": "src/main/java/com/example/authserver/service/LoginAttemptLimiter.java",
+      "find": " || perClient.reached(client, now)",
+      "replace": "",
+      "runner": "maven",
+      "tests": "LoginRateLimitTest",
+      "why": "送り元ごとに数えなければ、1つの送り元から利用者名を変えて当て続けられる（パスワードの総当たりの横展開）",
+      "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
+    },
+    {
+      "id": "login-counts-per-user",
+      "file": "src/main/java/com/example/authserver/service/LoginAttemptLimiter.java",
+      "find": " || perUser.reached(user, now)",
+      "replace": "",
+      "runner": "maven",
+      "tests": "LoginRateLimitTest",
+      "why": "利用者名ごとに数えなければ、送り元を変えて1人のパスワードを当て続けられる",
+      "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
+    },
+    {
+      "id": "login-counts-tomcat-remote-addr",
+      "file": "src/main/java/com/example/authserver/web/LoginRateLimitFilter.java",
+      "find": "SignupRateLimiter.clientKey(request.getRemoteAddr())",
+      "replace": "SignupRateLimiter.clientKey(request.getHeader(\"X-Forwarded-For\") != null ? request.getHeader(\"X-Forwarded-For\") : request.getRemoteAddr())",
+      "runner": "maven",
+      "tests": "LoginRateLimitTest",
+      "why": "送り元をアプリがヘッダーから読むと、ヘッダーを変えるだけで回数制限を逃れられる",
+      "from": "ログインの回数制限の PR＝docs/harness.md §7.28"
     }
   ]
 }

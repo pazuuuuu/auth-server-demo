@@ -10,6 +10,7 @@ import com.example.authserver.data.LoginNameUserDetailsService;
 import com.example.authserver.data.User;
 import com.example.authserver.data.UserRepository;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.authentication.DefaultAuthenticationEventPublisher;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -43,6 +44,8 @@ import org.springframework.security.web.webauthn.authentication.WebAuthnAuthenti
 import org.springframework.context.ApplicationEventPublisher;
 import com.example.authserver.web.PasskeyRegistrationRejectedFilter;
 import com.example.authserver.web.ReauthenticationRequiredFilter;
+import com.example.authserver.web.LoginRateLimitFilter;
+import com.example.authserver.service.LoginAttemptLimiter;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.util.matcher.MediaTypeRequestMatcher;
 
@@ -123,7 +126,7 @@ public class SecurityConfig {
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http, ObjectProvider<Clock> clock,
             ApplicationEventPublisher events, UserRepository users, PasswordEncoder passwordEncoder,
             WebAuthnRelyingPartyOperations relyingPartyOperations, UserDetailsService userDetailsService,
-            CorsConfigurationSource browserClientCors) throws Exception {
+            CorsConfigurationSource browserClientCors, LoginAttemptLimiter loginAttempts) throws Exception {
         http
             // フォームのログインは利用者名で探す（ログインした後の名前は内部 ID＝docs/harness.md §7.14）。
             // 親の認証マネージャー（ID で探す UserDetailsService の Bean）には流さない：利用者名の欄に ID を入れてもログインさせない
@@ -158,7 +161,9 @@ public class SecurityConfig {
             // WebAuthn のフィルタ（認可のフィルタの直前）より前・CSRF の確認の後に置く
             .addFilterAfter(new ReauthenticationRequiredFilter(clock.getIfAvailable(Clock::systemUTC)), CsrfFilter.class)
             // 登録の検証で落ちた応答を 500 ではなく 400 にする（§7.18）。Spring の登録のフィルタより前（外側）に置く
-            .addFilterAfter(new PasskeyRegistrationRejectedFilter(), CsrfFilter.class);
+            .addFilterAfter(new PasskeyRegistrationRejectedFilter(), CsrfFilter.class)
+            // パスワードのログインの失敗の回数の制限（docs/deploy.md §11）。CSRF の確認の後・ログインのフィルタの前
+            .addFilterBefore(new LoginRateLimitFilter(loginAttempts), UsernamePasswordAuthenticationFilter.class);
 
         SecurityFilterChain chain = http.build();
         sameSessionHandlingAsPasswordLogin(chain, http.getSharedObject(SessionAuthenticationStrategy.class), events,
