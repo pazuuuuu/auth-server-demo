@@ -86,11 +86,17 @@ class DatabaseTlsTest {
                 {HOST + "？" + vf, "non-ASCII"},
                 {HOST + "? " + vf, "spaces"},
                 {HOST + "?SSLMODE=verify-full", "lowercase sslmode"},
+                {HOST + "??" + vf + "&user=postgres.abcdefghij&password=s3cret-pass", "'?' appears twice"},
         };
         for (String[] c : cases) {
             assertThat(DatabaseTls.problem(c[0])).as(c[0]).startsWith("DB_URL: sslmode must be verify-full (it is not set)")
-                    .contains("the URL mentions sslmode but the driver does not read it").contains(c[1])
-                    .doesNotContain("pooler.example.com").doesNotContain("DefaultJavaSSLFactory&");
+                    .contains("the URL mentions sslmode but the driver does not read it (possible causes: ").contains(c[1])
+                    .doesNotContain("pooler.example.com").doesNotContain("s3cret-pass").doesNotContain("abcdefghij")
+;
+            // ヒントの部分（決まった文面の「Use …」より前）に、URL の断片（= や & を含む並び）が無い
+            String message = DatabaseTls.problem(c[0]);
+            String hint = message.substring(message.indexOf("possible causes: "), message.indexOf(". Use ?"));
+            assertThat(hint).as(c[0]).doesNotContain("=").doesNotContain("&").doesNotContain("postgres");
         }
         // sslmode と書いていなければ、ただ「無い」と言う
         assertThat(DatabaseTls.problem(HOST)).doesNotContain("mentions sslmode");

@@ -83,8 +83,8 @@ v0.4（2026-12-29。`verify-full` への切り替えの記録と、sslmode の�
 - 再起動・作り直しで、ログインのセッションは消える（保存していない）。署名鍵を替えると、発行済みのトークンは検証できなくなる（替えるときは、前の鍵の公開鍵を `JWT_PREVIOUS_PUBLIC_KEYS` に並べる＝`docs/SLO.md` §7）
 - 登録の画面（次の PR）
 - Prometheus での収集と SLO の見直し（`docs/SLO.md` §6・§7.1）。デプロイして実績がたまってから
-- `Dockerfile` を CI では作っていない。壊れていれば Render の作り直しが失敗し、前の版が動き続ける（はず。確かめていない＝§9）
-- Supabase の pooler が `Supabase Root 2021 CA` で署名した証明書を出すか、そのホスト名で `verify-full` が通るかは、作業用の環境からは確かめられない（ポート 5432 に届かない）。PC からは §9 の 0. で確かめられ、置いた後の起動でも分かる。CA の期限が 180 日を切ると規約 `db/ca-in-image` が当たるので、そのときに Supabase の新しい CA を確かめて差し替える
+- `Dockerfile` を CI では作っていない。壊れていれば Render の作り直しが失敗し、前の版が動き続ける（はず。確かめていない＝§9）（→ 起動での失敗では、前の版が動き続けることを確かめた＝§9.1。build の失敗では確かめていない）
+- Supabase の pooler が `Supabase Root 2021 CA` で署名した証明書を出すか、そのホスト名で `verify-full` が通るかは、作業用の環境からは確かめられない（ポート 5432 に届かない）。PC からは §9 の 0. で確かめられ、置いた後の起動でも分かる。CA の期限が 180 日を切ると規約 `db/ca-in-image` が当たるので、そのときに Supabase の新しい CA を確かめて差し替える（→ 2026-12-29 に、信頼する CA のどれかで証明書とホスト名を確かめてつながった＝§9.1。どの CA かは確かめていない）
 - メモリの上限の和（ヒープ 60%・Metaspace・コードキャッシュ・スレッドのスタック）は 512 MB を超えうる。測ったのは軽い負荷だけ。Render のメモリの表示と再起動の記録を見て、足りなければ Tomcat のスレッド（`SERVER_TOMCAT_THREADS_MAX`）・DB の接続の数（`SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE`）・`MaxRAMPercentage` を下げる
 - DB はムンバイ、認可サーバはシンガポール。1回のログインで DB を何度も呼ぶので、そのぶん遅い
 
@@ -119,12 +119,12 @@ v0.4（2026-12-29。`verify-full` への切り替えの記録と、sslmode の�
    - `DB_URL: sslfactory must be …`・`DB_URL: sslhostnameverifier must not be set`：`DB_URL`（か Hikari の設定）に、証明書かホスト名の確かめを飛ばしうる設定がある。外す
    - `DB_URL: the TLS settings of … cannot be checked`：Hikari でない DataSource に替わっている。既定の Hikari に戻す
 
-止まったときの戻し方：`DB_URL` を `?sslmode=require` に戻して「Save only」にする（前の版が起き直しても動く。今の版は `require` では起動しないので、作り直しはしない）。CA か URL を直してから、もう一度 1. から行う。作り直しが失敗しても前に Live だった版が動き続ける、というのも書き手の理解で、確かめていない。
+止まったときの戻し方：`DB_URL` を `?sslmode=require` に戻して「Save only」にする（前の版が起き直しても動く。今の版は `require` では起動しないので、作り直しはしない）。CA か URL を直してから、もう一度 1. から行う。作り直しが失敗しても前に Live だった版が動き続ける、というのも書き手の理解で、確かめていない。（→ 起動での失敗では、前の版が動き続けることを確かめた＝§9.1）
 
 ### 9.1 2026-12-29 の切り替えの記録
 
 - 1. を PR を作る前に済ませた（この節を書く前）。マージまでの約20分のあいだに、前の版が起動できなくなることは無かった（その間に止まって起き直したかは分からない）
-- マージ後の作り直しは `DB_URL: sslmode must be verify-full (it is not set)` で止まった。`?sslmode=require` の `sslmode=require` だけを置き換えて、`postgres??sslmode=…` と `?` が2つになっていた（ドライバは2つ目の `?` を名前の一部として読むので、`?sslmode` という別の設定になる）。**作り直しが失敗しても、前に Live だった版が動き続けた**（外から 200。§9 の「確かめていない」はここで確かめられた。Save only の値を前の版が起き直しで使うかは、まだ確かめていない）
-- `?` を1つに直して「Save, rebuild, and deploy」→ Live。新しい版は `verify-full` でなければ起動せず、起動のときに表の作成と移行で DB を使うので、**本物の Supabase の pooler と、`Supabase Root 2021 CA` の証明書・ホスト名の確かめで、つながった**ことになる
+- マージ後の作り直しは、像は作れたが、起動の `DB_URL: sslmode must be verify-full (it is not set)` で止まった。`?sslmode=require` の `sslmode=require` だけを置き換えて、`postgres??sslmode=…` と `?` が2つになっていた（ドライバは2つ目の `?` を名前の一部として読むので、`?sslmode` という別の設定になる）。**作り直しが失敗しても、前に Live だった版が動き続けた**（外から 200。§9 の「確かめていない」はここで確かめられた。Save only の値を前の版が起き直しで使うかは、まだ確かめていない）
+- `?` を1つに直して「Save, rebuild, and deploy」→ Live（`https://<認可サーバ>/.well-known/openid-configuration` が 200・`issuer` が正しい・`/` のリダイレクト先が https）。新しい版は `verify-full` でなければ起動せず、起動のときに表の作成と移行で DB を使う（`spring.sql.init.mode=always`）。だから、**本物の Supabase の pooler と、Java の信頼する CA（`Supabase Root 2021 CA` を足したもの）のどれかで、証明書とホスト名を確かめてつながった**。どの CA で通ったかは確かめていない（§9 の 0. をしていない）
 - そこで、URL に `sslmode` と書いてあるのにドライバが読めないとき、何が違いそうか（`?` が2つ・`?` が無い・全角の文字・空白・大文字）をメッセージに添えるようにした（`DatabaseTls.typoHint`・`DatabaseTlsTest`。URL は出さない）
 

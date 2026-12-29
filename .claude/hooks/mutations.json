@@ -288,7 +288,17 @@
       "runner": "maven",
       "tests": "DatabaseTlsTest",
       "why": "sslmode の書き違い（`??`・全角・大文字）を「無い」とだけ言うと、Render のログから直す所が分からない（2026-12-29 に `??` で起きた）",
-      "from": "verify-full への切り替えで分かったことの PR＝docs/deploy.md §9"
+      "from": "verify-full への切り替えで分かったことの PR＝docs/deploy.md §9.1"
+    },
+    {
+      "id": "db-tls-typo-hint-hides-url",
+      "file": "src/main/java/com/example/authserver/config/DatabaseTls.java",
+      "find": "hints.add(\"'?' appears twice\");",
+      "replace": "hints.add(\"'?' appears twice: \" + url.substring(url.indexOf('?')));",
+      "runner": "maven",
+      "tests": "DatabaseTlsTest",
+      "why": "書き違いのヒントに URL の後ろ（user=・password= を書ける所）を足しても気づけないと、起動のログ（Render の画面）に接続の情報が残る",
+      "from": "verify-full への切り替えで分かったことの PR の reviewer の指摘 Y1＝docs/deploy.md §9.1"
     }
   ]
 }

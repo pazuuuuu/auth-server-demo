@@ -140,8 +140,9 @@ public class DatabaseTls {
         if (!url.contains("sslmode")) {
             hints.add("the name must be lowercase sslmode");
         }
+        // URL の値の部分（パスワードなど）にも当たりうるので、確かな原因でなく「ありうる原因」として書く（reviewer の指摘 Y4 の案A）
         return ": the URL mentions sslmode but the driver does not read it"
-                + (hints.isEmpty() ? "" : " (" + String.join("; ", hints) + ")");
+                + (hints.isEmpty() ? "" : " (possible causes: " + String.join("; ", hints) + ")");
     }
 
     /** sslmode の値は決まった語のはず。違う値はそのまま出さず、短く切って英数字と - だけにする。 */
