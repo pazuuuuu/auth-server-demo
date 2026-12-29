@@ -27,6 +27,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 同じ利用者名で登録し直すと、内部 ID は新しくなる（`sub` を使い回さない）。
  * 1人ずつ1つのトランザクションで消す（途中で落ちても、その人の行は残るか全部消えるかのどちらか。次の回にやり直す）。
  * ログには消した人数だけを出す（利用者名は出さない）。
+ * <p>
+ * 持ち主のいない行も、同じ回に掃除する（{@link #deleteOrphans()}。reviewer の指摘 Y1）。消した時点でログインしていたセッションは
+ * メモリに残るので、消した後にそのセッションで新しい認可・同意（とパスキー）を作れる。その行は利用者の行が無いので、
+ * 上の SELECT に当たらず、残り続けていた。
  */
 @Service
 public class SignupExpiryService {
@@ -66,7 +70,33 @@ public class SignupExpiryService {
         if (deleted > 0) {
             log.info("signup expiry: deleted {} account(s) older than {} days", deleted, RETENTION.toDays());
         }
+        try {
+            int orphans = tx.execute(status -> deleteOrphans());
+            if (orphans > 0) {
+                log.info("signup expiry: deleted {} row(s) whose user no longer exists", orphans);
+            }
+        } catch (RuntimeException e) {
+            log.warn("signup expiry: could not delete rows whose user no longer exists ({})", e.getClass().getSimpleName());
+        }
         return deleted;
+    }
+
+    /**
+     * 持ち主（`users.id`）のいない、利用者に結びつく行を消す。`client_credentials` の認可は `principal_name` が client_id なので残す。
+     * `NOT IN` にしているのは、`users.id` に NULL がある間（内部 ID を振る前の古い DB）は何も消さないため（`NOT EXISTS` だと全部消える）。
+     *
+     * @return 消した行の数
+     */
+    int deleteOrphans() {
+        int n = 0;
+        String noOwner = "principal_name NOT IN (SELECT id FROM users)";
+        n += jdbc.update("DELETE FROM oauth2_rotated_refresh_token WHERE authorization_id IN (SELECT id FROM oauth2_authorization WHERE "
+                + noOwner + " AND authorization_grant_type <> 'client_credentials')");
+        n += jdbc.update("DELETE FROM oauth2_authorization WHERE " + noOwner + " AND authorization_grant_type <> 'client_credentials'");
+        n += jdbc.update("DELETE FROM oauth2_authorization_consent WHERE " + noOwner);
+        n += jdbc.update("DELETE FROM user_credentials WHERE user_entity_user_id IN (SELECT id FROM user_entities WHERE name NOT IN (SELECT id FROM users))");
+        n += jdbc.update("DELETE FROM user_entities WHERE name NOT IN (SELECT id FROM users)");
+        return n;
     }
 
     /** 1人分を消す（package-private：選んだ後に行が変わった場合をテストから直接確かめる）。 */

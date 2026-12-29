@@ -33,6 +33,7 @@ class DocsSyncRulesTest {
     static final String RENDER = "config/render-env";
     static final String RLS = "db/rls-all-tables";
     static final String DB_CA = "db/ca-in-image";
+    static final String USER_ROWS = "db/user-rows-expire";
     static final String ADR = "docs/adr-sync";
 
     private static final Path CI = Paths.get(".github/workflows/ci.yml");
@@ -64,6 +65,9 @@ class DocsSyncRulesTest {
     private static final Pattern ANY_KEY = Pattern.compile("^\\s*-?\\s*\\{?\\s*key\\s*:");
     private static final Path SCHEMA = Paths.get("src/main/resources/schema.sql");
     private static final Path SCHEMA_PG = Paths.get("src/main/resources/schema-postgresql.sql");
+    private static final Path EXPIRY = Paths.get("src/main/java/com/example/authserver/service/SignupExpiryService.java");
+    /** 利用者に結びつかない表（登録から30日で消さなくてよい）。表を足してここに入れるときは、理由を書く。 */
+    static final Map<String, String> NOT_USER_ROWS = Map.of("oauth2_registered_client", "登録したクライアント（利用者ではない）");
     private static final Path MAIN_PROPERTIES = Paths.get("src/main/resources/application.properties");
     private static final Path DOCKERFILE = Paths.get("Dockerfile");
     static final Path DB_CA_FILE = Paths.get("src/main/docker/supabase-root-2021.crt");
@@ -234,6 +238,36 @@ class DocsSyncRulesTest {
             v.add(props, 1, null, RLS, "既定の properties で、PostgreSQL だけの SQL（RLS）を schema.sql の後に流す設定が無い",
                     "`spring.sql.init.platform=postgresql` と `spring.sql.init.schema-locations=classpath:schema.sql,optional:classpath:schema-${spring.sql.init.platform}.sql` を書く",
                     "docs/deploy.md §2・§4／docs/harness.md §7.23");
+        }
+    }
+
+    @Test
+    void 利用者に結びつく表はどれも登録から30日で消す() throws IOException {
+        Violations v = new Violations("DocsSyncRulesTest");
+        checkUserRows(SCHEMA, read(SCHEMA), EXPIRY, read(EXPIRY), v);
+        v.assertNone();
+    }
+
+    /**
+     * 登録の画面の約束（約30日で消す。docs/deploy.md §12）を、表を足したときに破らない：`schema.sql` で作る表がどれも、
+     * `SignupExpiryService` の `DELETE FROM 名前` に出てくるか、{@link #NOT_USER_ROWS} にある。
+     * 表を足して消し忘れても、`SignupExpiryTest` はその表を知らないので通る。だから字面で見る。
+     * （限界）消す条件（どの列で利用者を引くか）が正しいかは見ない（`SignupExpiryTest` と変異のカナリア）。
+     */
+    static void checkUserRows(Path schema, String schemaText, Path expiry, String expiryText, Violations v) {
+        Matcher m = CREATE_TABLE.matcher(schemaText);
+        while (m.find()) {
+            String table = m.group(1).toLowerCase(java.util.Locale.ROOT);
+            if (NOT_USER_ROWS.containsKey(table)) {
+                continue;
+            }
+            if (!Pattern.compile("DELETE FROM " + Pattern.quote(table) + "\\b").matcher(expiryText).find()) {
+                v.add(schema, lineOf(schemaText, m.start()), null, USER_ROWS,
+                        "表 `" + table + "` を、" + expiry + " で消していない（利用者に結びつかない表の一覧にも無い）",
+                        "利用者に結びつくなら `SignupExpiryService` の delete（持ち主のいない行が残りうるなら deleteOrphans も）に `DELETE FROM " + table
+                                + "` を足し、SignupExpiryTest で確かめる。結びつかないなら DocsSyncRulesTest.NOT_USER_ROWS に理由と一緒に足す",
+                        "docs/deploy.md §12／docs/harness.md §7.30");
+            }
         }
     }
 
@@ -608,6 +642,29 @@ class DocsSyncRulesTest {
         Violations v = new Violations("DocsSyncRulesTest", false);
         checkRls(SCHEMA, schema, SCHEMA_PG, pg, MAIN_PROPERTIES, props, v);
         return v.ruleIds();
+    }
+
+    private static List<String> userRowHits(String schema, String expiry) {
+        Violations v = new Violations("DocsSyncRulesTest", false);
+        checkUserRows(SCHEMA, schema, EXPIRY, expiry, v);
+        return v.ruleIds();
+    }
+
+    @Test
+    void 利用者に結びつく表をどれも消していれば当たらない() {
+        String expiry = "jdbc.update(\"DELETE FROM users WHERE id = ?\");\njdbc.update(\"DELETE FROM user_credentials WHERE x\");";
+        assertThat(userRowHits(SCHEMA_SAMPLE + "CREATE TABLE IF NOT EXISTS oauth2_registered_client (\n);\n", expiry)).isEmpty();
+    }
+
+    @Test
+    void 表を足して消し忘れれば当たる() {
+        String expiry = "jdbc.update(\"DELETE FROM users WHERE id = ?\");\njdbc.update(\"DELETE FROM user_credentials WHERE x\");";
+        // 表を足して消し忘れる
+        assertThat(userRowHits(SCHEMA_SAMPLE + "CREATE TABLE IF NOT EXISTS user_notes (\n);\n", expiry)).containsExactly(USER_ROWS);
+        // 名前が前だけ同じ表（users を消していても users_x は別）
+        assertThat(userRowHits(SCHEMA_SAMPLE + "CREATE TABLE IF NOT EXISTS users_x (\n);\n", expiry)).containsExactly(USER_ROWS);
+        // 名前が出てくるだけ（SELECT）では消したことにしない
+        assertThat(userRowHits(SCHEMA_SAMPLE, expiry.replace("DELETE FROM user_credentials", "SELECT id FROM user_credentials"))).containsExactly(USER_ROWS);
     }
 
     @Test

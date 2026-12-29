@@ -73,6 +73,25 @@ class SignupExpiryTest {
     }
 
     @Test
+    void 一人分を消すだけで結びついた行が消える() {
+        // 持ち主のいない行の掃除（deleteOrphans）に頼らず、1人分の削除で消えること（掃除は次の回まで待つことがある）
+        Instant now = Instant.now();
+        user("exp-one", "id-one", now.minus(Duration.ofDays(31)));
+        related("id-one");
+        jdbc.update("INSERT INTO password_reset_token (token_hash, username, expires_at) VALUES (?, ?, ?)", "h-one", "exp-one", ts(now.plusSeconds(600)));
+
+        assertThat(expiry.delete("exp-one", "id-one", ts(now.minus(SignupExpiryService.RETENTION)))).isTrue();
+
+        assertThat(count("users", "id", "id-one")).isZero();
+        assertThat(count("oauth2_authorization", "principal_name", "id-one")).isZero();
+        assertThat(count("oauth2_rotated_refresh_token", "authorization_id", "auth-id-one")).isZero();
+        assertThat(count("oauth2_authorization_consent", "principal_name", "id-one")).isZero();
+        assertThat(count("user_entities", "name", "id-one")).isZero();
+        assertThat(count("user_credentials", "user_entity_user_id", "ue-id-one")).isZero();
+        assertThat(count("password_reset_token", "username", "exp-one")).isZero();
+    }
+
+    @Test
     void 選んだ後に登録し直された行や条件から外れた行は消さない() {
         Instant now = Instant.now();
         Timestamp cutoff = ts(now.minus(SignupExpiryService.RETENTION));
@@ -87,6 +106,35 @@ class SignupExpiryTest {
         assertThat(count("users", "id", "id-new")).isOne();
         assertThat(count("oauth2_authorization", "principal_name", "id-new")).isOne();
         assertThat(count("users", "id", "id-dev2")).isOne();
+    }
+
+    @Test
+    void 持ち主のいない行も掃除し_client_credentialsの認可とほかの人の行は残す() {
+        // 消した後に、メモリに残ったセッションで作られた行（利用者の行はもう無い）
+        related("id-gone");
+        // client_credentials の認可は principal_name が client_id（利用者ではない）
+        jdbc.update("INSERT INTO oauth2_authorization (id, registered_client_id, principal_name, authorization_grant_type) VALUES (?, ?, ?, ?)",
+                "auth-cc", "client", "machine-client", "client_credentials");
+        user("exp-live", "id-live", Instant.now().minus(Duration.ofDays(1)));
+        related("id-live");
+        user("exp-dev3", "id-dev3", null);
+        related("id-dev3");
+
+        assertThat(expiry.deleteExpired()).as("消す利用者はいない").isZero();
+
+        assertThat(count("oauth2_authorization", "principal_name", "id-gone")).isZero();
+        assertThat(count("oauth2_rotated_refresh_token", "authorization_id", "auth-id-gone")).isZero();
+        assertThat(count("oauth2_authorization_consent", "principal_name", "id-gone")).isZero();
+        assertThat(count("user_entities", "name", "id-gone")).isZero();
+        assertThat(count("user_credentials", "user_entity_user_id", "ue-id-gone")).isZero();
+        assertThat(count("oauth2_authorization", "principal_name", "machine-client")).as("client_credentials").isOne();
+        for (String id : new String[] {"id-live", "id-dev3"}) {
+            assertThat(count("oauth2_authorization", "principal_name", id)).as(id).isOne();
+            assertThat(count("oauth2_rotated_refresh_token", "authorization_id", "auth-" + id)).as(id).isOne();
+            assertThat(count("oauth2_authorization_consent", "principal_name", id)).as(id).isOne();
+            assertThat(count("user_entities", "name", id)).as(id).isOne();
+            assertThat(count("user_credentials", "user_entity_user_id", "ue-" + id)).as(id).isOne();
+        }
     }
 
     private void user(String username, String id, Instant signedUpAt) {

@@ -511,7 +511,7 @@
       "from": "登録から30日で消す PR＝docs/harness.md §7.30"
     },
     {
-      "id": "expiry-keeps-dev-users",
+      "id": "expiry-rechecks-before-delete",
       "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
       "find": "\"DELETE FROM users WHERE username = ? AND id = ? AND signed_up_at IS NOT NULL AND signed_up_at < ?\",\n                username, id, cutoff);",
       "replace": "\"DELETE FROM users WHERE username = ? AND id = ?\",\n                username, id);",
@@ -558,6 +558,56 @@
       "runner": "maven",
       "tests": "SignupExpiryScheduleTest",
       "why": "予約しないと、テストは通っても本番では何も消さない",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-deletes-consents",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "        jdbc.update(\"DELETE FROM oauth2_authorization_consent WHERE principal_name = ?\", id);\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "同意を残すと、消した利用者の行が残り続ける（個人に結びつく行を約束どおり消さない）",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-deletes-credentials",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "        jdbc.update(\"DELETE FROM user_credentials WHERE user_entity_user_id IN (SELECT id FROM user_entities WHERE name = ?)\", id);\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "パスキーの公開鍵の行を残すと、消した利用者の行が残り続ける",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-stops-when-not-deleted",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "        if (users != 1) {\n            return false;\n        }\n",
+      "replace": "",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "利用者を消せなかった（選んだ後に登録し直された）のに先へ進むと、利用者名で引く再設定のトークンを別人の分まで消す",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-orphans-cleaned",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "        try {\n            int orphans = tx.execute(status -> deleteOrphans());",
+      "replace": "        try {\n            int orphans = 0;",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "掃除しないと、消した後に残ったセッションで作られた認可・同意・パスキーの行が、持ち主がいないまま残り続ける",
+      "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "expiry-orphans-keep-client-credentials",
+      "file": "src/main/java/com/example/authserver/service/SignupExpiryService.java",
+      "find": "        n += jdbc.update(\"DELETE FROM oauth2_authorization WHERE \" + noOwner + \" AND authorization_grant_type <> 'client_credentials'\");",
+      "replace": "        n += jdbc.update(\"DELETE FROM oauth2_authorization WHERE \" + noOwner);",
+      "runner": "maven",
+      "tests": "SignupExpiryTest",
+      "why": "client_credentials の認可は principal_name が client_id（利用者ではない）ので、外さないとクライアントのトークンまで消す",
       "from": "登録から30日で消す PR＝docs/harness.md §7.30"
     }
   ]
