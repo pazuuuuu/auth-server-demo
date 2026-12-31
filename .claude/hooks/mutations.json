@@ -609,6 +609,66 @@
       "tests": "SignupExpiryTest",
       "why": "利用者のものでない種類の認可（client_credentials・デバイスフローのやりかけ）は principal_name が client_id なので、種類で絞らないとクライアントの認可まで消す",
       "from": "登録から30日で消す PR＝docs/harness.md §7.30"
+    },
+    {
+      "id": "password-common-rejected",
+      "file": "src/main/java/com/example/authserver/service/PasswordValidationService.java",
+      "find": "if (blocklist.contains(password.toLowerCase(Locale.ROOT))) {",
+      "replace": "if (false) {",
+      "runner": "maven",
+      "tests": "PasswordValidationServiceTest",
+      "why": "照合しないと、password1 や qwerty123 のような、少ない回数で当てられるパスワードで登録できる",
+      "from": "パスワードの拒否リストの PR＝docs/harness.md §7.32"
+    },
+    {
+      "id": "password-common-ignores-case",
+      "file": "src/main/java/com/example/authserver/service/PasswordValidationService.java",
+      "find": "blocklist.contains(password.toLowerCase(Locale.ROOT))",
+      "replace": "blocklist.contains(password)",
+      "runner": "maven",
+      "tests": "PasswordValidationServiceTest",
+      "why": "一覧は小文字なので、そのまま照合すると Password1 のように大文字を混ぜるだけで通る",
+      "from": "パスワードの拒否リストの PR＝docs/harness.md §7.32"
+    },
+    {
+      "id": "password-common-locale-independent",
+      "file": "src/main/java/com/example/authserver/service/PasswordValidationService.java",
+      "find": "blocklist.contains(password.toLowerCase(Locale.ROOT))",
+      "replace": "blocklist.contains(password.toLowerCase())",
+      "runner": "maven",
+      "tests": "PasswordValidationServiceTest",
+      "why": "動かす環境の言語で小文字の作り方が変わり（トルコ語の I）、一覧に当たらなくなる",
+      "from": "パスワードの拒否リストの PR＝docs/harness.md §7.32"
+    },
+    {
+      "id": "password-blocklist-size-checked",
+      "file": "src/main/java/com/example/authserver/service/PasswordValidationService.java",
+      "find": "if (words.size() < MIN_BLOCKLIST_SIZE) {",
+      "replace": "if (false) {",
+      "runner": "maven",
+      "tests": "PasswordValidationServiceTest",
+      "why": "一覧が空や別のファイルに差し替わっても起動し、黙って照合なしで動く",
+      "from": "パスワードの拒否リストの PR＝docs/harness.md §7.32"
+    },
+    {
+      "id": "password-reset-validates",
+      "file": "src/main/java/com/example/authserver/web/ResetPasswordController.java",
+      "find": "if (!validationResult.isValid()) {",
+      "replace": "if (false) {",
+      "runner": "maven",
+      "tests": "PasswordResetFlowTest",
+      "why": "再設定でパスワードの決まりを見ないと、登録で断ったよくあるパスワードに変えられる",
+      "from": "パスワードの拒否リストの PR＝docs/harness.md §7.32"
+    },
+    {
+      "id": "signup-validates-password",
+      "file": "src/main/java/com/example/authserver/service/SignupService.java",
+      "find": "if (!validation.isValid()) {",
+      "replace": "if (false) {",
+      "runner": "maven",
+      "tests": "SignupTest",
+      "why": "登録でパスワードの決まりを見ないと、誰でも使える入口から、よくあるパスワードの利用者を作れる",
+      "from": "パスワードの拒否リストの PR の reviewer の指摘＝docs/harness.md §7.32"
     }
   ]
 }

@@ -120,13 +120,15 @@ class SignupTest {
                 {PASSWORD, PASSWORD + "x", "Passwords do not match."},
                 {"short1", "short1", "at least 8"},
                 {"password", "password", "too common"},
+                {"Qwerty123", "Qwerty123", "too common"},
                 {"あ".repeat(25), "あ".repeat(25), "too long"},
                 {"my-" + name + "-pw", "my-" + name + "-pw", "cannot contain your username"},
         };
         for (String[] c : cases) {
             MvcResult result = mvc.perform(signup(name, c[0], c[1]).with(csrf()).with(from(freshIp()))).andReturn();
             assertThat(result.getResponse().getStatus()).as(c[2]).isEqualTo(400);
-            assertThat(result.getResponse().getContentAsString()).as(c[2]).contains(c[2]);
+            assertThat(result.getResponse().getContentAsString()).as(c[2]).contains(c[2])
+                    .as("断った後に、選び方の案内が出ている").contains("a few unrelated words work well");
             assertThat(users.existsById(name)).as(c[2]).isFalse();
         }
     }
