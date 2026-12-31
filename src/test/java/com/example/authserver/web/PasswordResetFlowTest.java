@@ -92,6 +92,20 @@ class PasswordResetFlowTest {
     }
 
     @Test
+    void よく使われるパスワードでは変えず_リンクは使い切らない() throws Exception {
+        String token = requestToken();
+
+        String page = mvc.perform(resetWith(token, "Password123")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(page).contains("This password is too common and cannot be used.").doesNotContain("Password123");
+        assertThat(encoder.matches(OLD, password())).isTrue();
+
+        // 同じリンクで、別のパスワードにやり直せる
+        mvc.perform(resetWith(token, NEW)).andExpect(redirectedUrl("/reset-password/success"));
+        assertThat(encoder.matches(NEW, password())).isTrue();
+    }
+
+    @Test
     void CSRFトークンが無い再設定は拒否しパスワードを変えない() throws Exception {
         String token = requestToken();
 

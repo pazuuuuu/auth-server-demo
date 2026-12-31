@@ -120,6 +120,7 @@ class SignupTest {
                 {PASSWORD, PASSWORD + "x", "Passwords do not match."},
                 {"short1", "short1", "at least 8"},
                 {"password", "password", "too common"},
+                {"Qwerty123", "Qwerty123", "too common"},
                 {"あ".repeat(25), "あ".repeat(25), "too long"},
                 {"my-" + name + "-pw", "my-" + name + "-pw", "cannot contain your username"},
         };

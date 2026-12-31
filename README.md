@@ -15,7 +15,7 @@ This project demonstrates a production-ready OIDC provider implementation with a
   - Responsive design
 - **Advanced Security**
   - **Scope-based Refresh Token Expiration**: Tokens with `mobile_access` scope last 30 days; others follow default policy.
-  - **NIST SP 800-63B-style Password Validation**: Checks length and a blocklist of common passwords (no composition rules).
+  - **NIST SP 800-63B-style Password Validation**: Checks length and a bundled list of common passwords (no composition rules). The minimum is 8 characters, below the 15 that SP 800-63B-4 requires for password-only sign-in. The list comes from Django; see `src/main/resources/common-passwords.LICENSE.txt`.
 - **Forgot Password Flow**
   - Secure email-based password reset simulation (in the `dev` profile the reset link is written to the log; other profiles send nothing until a mail notifier is configured).
   - Token-based verification.

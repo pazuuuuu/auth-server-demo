@@ -34,3 +34,4 @@
 | [0001](0001-public-signup.md) | 誰でも登録できる画面を置く | 採用（2026-12-28） |
 | [0002](0002-client-address-from-cloudflare.md) | 回数制限の送り元を Cloudflare の `CF-Connecting-IP` から取る | 採用（2026-12-29） |
 | [0003](0003-login-failure-limit.md) | パスワードのログインの失敗の回数を制限する | 採用（2026-12-29） |
+| [0004](0004-common-password-blocklist.md) | よく使われるパスワードを、同梱の一覧と照合して断る | 採用（2026-12-31） |
