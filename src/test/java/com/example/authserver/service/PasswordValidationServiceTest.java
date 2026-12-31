@@ -46,6 +46,8 @@ class PasswordValidationServiceTest {
         // 照合はパスワード全体で行う（NIST SP 800-63B-4 §3.1.1.2。部分の一致では断らない）
         assertThat(check("password-of-a-quiet-harbor").isValid()).isTrue();
         assertThat(check("Mountain-Lantern-42").isValid()).isTrue();
+        // 1文字足しただけでも、一覧に無ければ通る（docs/adr/0004-common-password-blocklist.md の「残る限界」の例）
+        assertThat(check("qwerty123!").isValid()).isTrue();
     }
 
     @Test
@@ -55,6 +57,8 @@ class PasswordValidationServiceTest {
             // トルコ語では I の小文字が ı になる。既定の言語で小文字にすると "ILOVEYOU" が一覧に当たらない
             Locale.setDefault(Locale.forLanguageTag("tr"));
             assertThat(check("ILOVEYOU").isValid()).isFalse();
+            assertThat(service.validate("MY-ALICE-PW", "MY-ALICE-PW", "alice").errorMessage())
+                    .isEqualTo("Password cannot contain your username.");
         } finally {
             Locale.setDefault(before);
         }

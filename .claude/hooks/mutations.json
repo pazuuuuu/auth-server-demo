@@ -633,8 +633,8 @@
     {
       "id": "password-common-locale-independent",
       "file": "src/main/java/com/example/authserver/service/PasswordValidationService.java",
-      "find": "password.toLowerCase(Locale.ROOT)",
-      "replace": "password.toLowerCase()",
+      "find": "blocklist.contains(password.toLowerCase(Locale.ROOT))",
+      "replace": "blocklist.contains(password.toLowerCase())",
       "runner": "maven",
       "tests": "PasswordValidationServiceTest",
       "why": "動かす環境の言語で小文字の作り方が変わり（トルコ語の I）、一覧に当たらなくなる",
@@ -659,6 +659,16 @@
       "tests": "PasswordResetFlowTest",
       "why": "再設定でパスワードの決まりを見ないと、登録で断ったよくあるパスワードに変えられる",
       "from": "パスワードの拒否リストの PR＝docs/harness.md §7.32"
+    },
+    {
+      "id": "signup-validates-password",
+      "file": "src/main/java/com/example/authserver/service/SignupService.java",
+      "find": "if (!validation.isValid()) {",
+      "replace": "if (false) {",
+      "runner": "maven",
+      "tests": "SignupTest",
+      "why": "登録でパスワードの決まりを見ないと、誰でも使える入口から、よくあるパスワードの利用者を作れる",
+      "from": "パスワードの拒否リストの PR の reviewer の指摘＝docs/harness.md §7.32"
     }
   ]
 }

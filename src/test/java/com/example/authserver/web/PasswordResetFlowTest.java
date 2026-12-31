@@ -98,6 +98,7 @@ class PasswordResetFlowTest {
         String page = mvc.perform(resetWith(token, "Password123")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(page).contains("This password is too common and cannot be used.").doesNotContain("Password123");
+        assertThat(page).as("断った後に、選び方の案内が出ている").contains("a few unrelated words work well");
         assertThat(encoder.matches(OLD, password())).isTrue();
 
         // 同じリンクで、別のパスワードにやり直せる

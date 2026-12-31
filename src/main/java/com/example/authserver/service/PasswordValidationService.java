@@ -26,7 +26,7 @@ public class PasswordValidationService {
 
     /** よく使われるパスワードの一覧（小文字・1行に1つ）。出どころとライセンスは common-passwords.LICENSE.txt（docs/adr/0004-common-password-blocklist.md） */
     private static final String BLOCKLIST_FILE = "/common-passwords.txt.gz";
-    /** 読めた語がこれより少なければ、一覧が壊れたか取り違えたとみなして起動を止める（今の一覧で長さが足りるものは約8千語） */
+    /** 読めた語がこれより少なければ、一覧が壊れたか取り違えたとみなして起動を止める（今の一覧で8文字以上は約8千語。MIN_LENGTH を上げると下回って起動が止まる＝ADR 0004） */
     private static final int MIN_BLOCKLIST_SIZE = 5_000;
 
     private final Set<String> blocklist;
@@ -80,7 +80,7 @@ public class PasswordValidationService {
             return new ValidationResult(false, "This password is too common and cannot be used.");
         }
 
-        if (username != null && password.toLowerCase().contains(username.toLowerCase())) {
+        if (username != null && password.toLowerCase(Locale.ROOT).contains(username.toLowerCase(Locale.ROOT))) {
              return new ValidationResult(false, "Password cannot contain your username.");
         }
 
